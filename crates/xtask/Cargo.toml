@@ -1,0 +1,17 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+regex.workspace = true
+ims-config.workspace = true
+ims-core.workspace = true
+ims-db.workspace = true
+seed-parser.workspace = true

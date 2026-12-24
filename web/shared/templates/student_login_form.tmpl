@@ -1,0 +1,13 @@
+<form data-login-form>
+  <div class="field"><label for="s-account">{{ accountLabel }}</label>
+    <input id="s-account" class="input" name="account" autocomplete="username" required maxlength="64" placeholder="{{ accountPlaceholder }}" />
+  </div>
+  <div class="field"><label for="s-password">{{ passwordLabel }}</label>
+    <input id="s-password" class="input" name="password" type="password" autocomplete="current-password" placeholder="{{ passwordPlaceholder }}" />
+  </div>
+  <div class="error-box {{ errorClass }}" data-form-error>{{ notice }}</div>
+  <button class="btn primary" type="submit" style="width:100%">{{ submitLabel }}</button>
+  <div class="row" style="justify-content:flex-end;margin-top:12px">
+    <button class="btn ghost sm" type="button" data-show-register>{{ registerLabel }}</button>
+  </div>
+</form>

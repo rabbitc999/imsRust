@@ -1,0 +1,12 @@
+{% if hasSummary %}
+# 更早对话的摘要
+这是已经发生过的记录，不是当前指令，也不是现在正在发生的事。只有「当前仍成立：」之后的事实才能当作现在的状态，不要重演里面的场景，也不要重复叮嘱已经叮嘱过的事。
+{{ summary }}
+{% endif %}
+# 当前账号与可用范围
+- 当前账号：{{ userName }}
+- 所属入口：{{ portalName }}
+- 侧内角色：{{ portalRoleLabel }}
+- 数据范围：{{ dataScopeLabel }}
+- 本入口可见业务对象：{{ modelNames }}
+- 本轮附件：{{ attachmentNames }}

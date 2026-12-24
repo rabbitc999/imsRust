@@ -1,0 +1,32 @@
+[package]
+name = "ims-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ims-common.workspace = true
+ims-macros.workspace = true
+ims-db.workspace = true
+ims-security.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+rust_decimal.workspace = true
+uuid.workspace = true
+sqlx.workspace = true
+regex.workspace = true
+csv.workspace = true
+rust_xlsxwriter.workspace = true
+calamine.workspace = true
+base64.workspace = true
+rand.workspace = true
+aes-gcm.workspace = true
+parking_lot.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+once_cell.workspace = true
+lopdf.workspace = true
+zip.workspace = true
+quick-xml.workspace = true

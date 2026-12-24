@@ -1,0 +1,5 @@
+{% if hasTools %}
+可用能力清单（按需使用，具体参数与限制见各项能力自身的说明）：
+{% for tool in tools %}{{ loop_index }}、{{ tool.name }}：{{ tool.guidance }}
+{% endfor %}
+{% endif %}

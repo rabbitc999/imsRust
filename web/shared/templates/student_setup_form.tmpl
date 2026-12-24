@@ -1,0 +1,11 @@
+<div class="error-box" data-form-error>{{ notice }}</div>
+<form data-setup-form>
+  <div class="field"><label for="s-new-password">{{ newPasswordLabel }}</label>
+    <input id="s-new-password" class="input" name="newPassword" type="password" autocomplete="new-password" required placeholder="{{ newPasswordPlaceholder }}" />
+  </div>
+  <div class="field"><label for="s-confirm-password">{{ confirmPasswordLabel }}</label>
+    <input id="s-confirm-password" class="input" name="confirmPassword" type="password" autocomplete="new-password" required placeholder="{{ confirmPasswordPlaceholder }}" />
+  </div>
+  <div class="error-box hidden" data-setup-error></div>
+  <button class="btn primary" type="submit" style="width:100%">{{ submitLabel }}</button>
+</form>

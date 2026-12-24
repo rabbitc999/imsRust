@@ -1,0 +1,501 @@
+//! 元数据驱动的 SQL 查询构建器。
+//!
+//! 表名、列名全部来自 `ModelMeta`，表别名固定 `t_`，所有值走参数占位符绑定；
+//! 不提供任何拼接用户输入的入口。选择列统一输出 `t_<column>` 别名，供会话层还原成 Rust 字段名。
+//! 标识符引用与占位符由 [`SqlDialect`] 决定：默认 [`Dialect::Postgres`] 保持双引号与 `$n`
+//! 逐字节兼容；可通过 [`Query::with_dialect`] 切换为 [`Dialect::MySql`]（反引号与 `?`）
+//! 或 [`Dialect::Sqlite`]（双引号与 `?`）。
+//! 注意：MySQL 与 SQLite 执行路径（会话层连接池及结构同步）为分阶段启用，当前仅保证 SQL 构建正确。
+
+use crate::dialect_manager::{dialect_impl, Dialect, SqlDialect};
+use crate::value::SqlValue;
+use ims_common::meta::{FieldType, ModelMeta, OperatorType, RustType};
+
+/// 主表固定别名，与 Java 版 `Query.Aliases` 的 `t_` 前缀保持一致。
+pub const MAIN_ALIAS: &str = "t_";
+
+/// 一条完整的 SQL 语句与按占位符顺序排列的参数。
+#[derive(Debug, Clone)]
+pub struct SqlStatement {
+    pub sql: String,
+    pub params: Vec<SqlValue>,
+}
+
+/// 单个过滤条件，`column` 只允许来自 `FieldDef::column`。
+#[derive(Debug, Clone)]
+pub struct Condition {
+    pub column: &'static str,
+    pub op: OperatorType,
+    pub value: SqlValue,
+}
+
+/// 单个排序项，`column` 只允许来自 `FieldDef::column`。
+#[derive(Debug, Clone)]
+pub struct OrderBy {
+    pub column: &'static str,
+    pub desc: bool,
+}
+
+/// 一次查询的描述：选择列、关联、条件、分组、排序与分页。
+///
+/// `extra_selects` 的元素为 `(别名, SQL 表达式, Rust 类型)`；为兼容两种常见调用习惯，
+/// 若第一项看起来像表达式（含括号、点号或空格），会自动按 `(表达式, 别名, Rust 类型)` 解释。
+/// `joins` 与 `group_by` 接收由调用方基于 `ModelMeta` 与当前方言构造好的 SQL 片段。
+#[derive(Debug, Clone)]
+pub struct Query<'a> {
+    pub meta: &'a ModelMeta,
+    /// 本查询使用的 SQL 方言，`Query::of` 默认 PostgreSQL。
+    pub dialect: Dialect,
+    pub conditions: Vec<Condition>,
+    pub orders: Vec<OrderBy>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+    pub extra_selects: Vec<(String, String, RustType)>,
+    pub joins: Vec<String>,
+    pub group_by: Vec<String>,
+}
+
+/// 查询描述与 SQL 生成：标识符来自元数据并按方言转义，值一律参数绑定。
+impl<'a> Query<'a> {
+    /// 为一个模型创建空查询，默认 PostgreSQL 方言并选中全部真实列。
+    pub fn of(meta: &'a ModelMeta) -> Self {
+        Self::with_dialect(meta, Dialect::Postgres)
+    }
+
+    /// 以指定方言创建空查询；MySQL 与 SQLite 执行路径为分阶段启用，当前仅供 SQL 构建使用。
+    pub fn with_dialect(meta: &'a ModelMeta, dialect: Dialect) -> Self {
+        Self {
+            meta,
+            dialect,
+            conditions: Vec::new(),
+            orders: Vec::new(),
+            limit: None,
+            offset: None,
+            extra_selects: Vec::new(),
+            joins: Vec::new(),
+            group_by: Vec::new(),
+        }
+    }
+
+    /// 切换当前查询的方言，便于在测试或分阶段接入时复用同一查询描述。
+    pub fn set_dialect(&mut self, dialect: Dialect) -> &mut Self {
+        self.dialect = dialect;
+        self
+    }
+
+    /// 返回当前方言的语法实现。
+    pub fn dialect_impl(&self) -> &'static dyn SqlDialect {
+        dialect_impl(self.dialect)
+    }
+
+    /// 返回当前方言引用下的主表别名。
+    fn quoted_alias(&self) -> String {
+        self.dialect_impl().quote(MAIN_ALIAS)
+    }
+
+    /// 追加过滤条件，按字段名或物理列名解析；未知字段直接忽略，避免非法标识符进入 SQL。
+    ///
+    /// 值为空且操作符需要值时同样忽略，与旧版 `Query.where` 对空表单参数的处理一致。
+    pub fn where_value(
+        &mut self,
+        field_name_or_column: &str,
+        op: OperatorType,
+        value: SqlValue,
+    ) -> &mut Self {
+        let Some(field) = self.meta.resolve(field_name_or_column) else {
+            return self;
+        };
+        if op.needs_value() && value.is_blank() {
+            return self;
+        }
+        self.conditions.push(Condition {
+            column: field.column,
+            op,
+            value,
+        });
+        self
+    }
+
+    /// 追加等值过滤条件。
+    pub fn where_eq(&mut self, field_name_or_column: &str, value: SqlValue) -> &mut Self {
+        self.where_value(field_name_or_column, OperatorType::Eq, value)
+    }
+
+    /// 追加 `IN` 过滤条件，每个元素单独绑定一个占位符；空集合不生成条件。
+    pub fn in_values(&mut self, field_name_or_column: &str, values: Vec<SqlValue>) -> &mut Self {
+        let Some(field) = self.meta.resolve(field_name_or_column) else {
+            return self;
+        };
+        if values.is_empty() {
+            return self;
+        }
+        let joined = values
+            .iter()
+            .map(SqlValue::as_text)
+            .collect::<Vec<_>>()
+            .join(",");
+        self.conditions.push(Condition {
+            column: field.column,
+            op: OperatorType::In,
+            value: SqlValue::Str(joined),
+        });
+        self
+    }
+
+    /// 追加排序项，未知字段忽略。
+    pub fn order_by(&mut self, field_name_or_column: &str, desc: bool) -> &mut Self {
+        if let Some(field) = self.meta.resolve(field_name_or_column) {
+            self.orders.push(OrderBy {
+                column: field.column,
+                desc,
+            });
+        }
+        self
+    }
+
+    /// 生成完整 SELECT 语句。
+    ///
+    /// 若设置了 GROUP BY，会自动补齐所有非聚合选择列，避免 PostgreSQL 报
+    /// 「SELECT 列必须出现在 GROUP BY 或聚合函数中」。
+    pub fn build(&self) -> SqlStatement {
+        let dialect = self.dialect_impl();
+        let table_alias = self.quoted_alias();
+        let mut sql = String::from("SELECT ");
+        let mut items: Vec<String> = self
+            .meta
+            .column_fields()
+            .iter()
+            .map(|f| {
+                format!(
+                    "{}.{} AS {}",
+                    table_alias,
+                    dialect.quote(f.column),
+                    dialect.quote(&select_alias(f.column))
+                )
+            })
+            .collect();
+
+        for (alias, expr, _) in self.extra_selects() {
+            items.push(format!("{} AS {}", expr, dialect.quote(&alias)));
+        }
+        sql.push_str(&items.join(", "));
+        sql.push_str(" FROM ");
+        sql.push_str(&dialect.quote(self.meta.table));
+        sql.push_str(" AS ");
+        sql.push_str(&table_alias);
+        for join in &self.joins {
+            sql.push(' ');
+            sql.push_str(join);
+        }
+
+        let mut params = Vec::new();
+        self.append_where(&mut sql, &mut params);
+        self.append_group_by(&mut sql);
+        self.append_order_and_page(&mut sql, &mut params);
+        SqlStatement { sql, params }
+    }
+
+    /// 生成总数语句，用于分页。
+    ///
+    /// 无分组时直接 `SELECT COUNT(*) FROM "table" AS "t_" WHERE ...`；
+    /// 有分组时套一层子查询统计分组数，保证总数与结果行数一致。
+    pub fn build_count(&self) -> SqlStatement {
+        let dialect = self.dialect_impl();
+        let table_alias = self.quoted_alias();
+        let mut params = Vec::new();
+        let mut sql = String::new();
+        if self.group_by.is_empty() {
+            sql.push_str("SELECT COUNT(*) FROM ");
+            sql.push_str(&dialect.quote(self.meta.table));
+            sql.push_str(" AS ");
+            sql.push_str(&table_alias);
+            for join in &self.joins {
+                sql.push(' ');
+                sql.push_str(join);
+            }
+            self.append_where(&mut sql, &mut params);
+        } else {
+            sql.push_str("SELECT COUNT(*) FROM (SELECT ");
+            sql.push_str(&table_alias);
+            sql.push('.');
+            sql.push_str(&dialect.quote(self.meta.id_column()));
+            sql.push_str(" FROM ");
+            sql.push_str(&dialect.quote(self.meta.table));
+            sql.push_str(" AS ");
+            sql.push_str(&table_alias);
+            for join in &self.joins {
+                sql.push(' ');
+                sql.push_str(join);
+            }
+            self.append_where(&mut sql, &mut params);
+            self.append_group_by(&mut sql);
+            sql.push_str(") AS ");
+            sql.push_str(&dialect.quote("t_count"));
+        }
+        SqlStatement { sql, params }
+    }
+
+    /// 生成按条件删除语句。
+    ///
+    /// 无 JOIN 时直接 `DELETE FROM <table> AS <t_> WHERE ...`；有 JOIN 时 PostgreSQL
+    /// 不允许在 DELETE 顶层写连表，改用按主键的子查询定位，条件仍全部走参数占位符。
+    /// MySQL 对「在子查询中引用待删除目标表」有限制，带 JOIN 的删除执行路径分阶段启用。
+    pub fn build_delete(&self) -> SqlStatement {
+        let dialect = self.dialect_impl();
+        let table_alias = self.quoted_alias();
+        let mut params = Vec::new();
+        let mut sql = String::from("DELETE FROM ");
+        sql.push_str(&dialect.quote(self.meta.table));
+        if self.joins.is_empty() {
+            sql.push_str(" AS ");
+            sql.push_str(&table_alias);
+            self.append_where(&mut sql, &mut params);
+        } else {
+            let id_expr = format!(
+                "{}.{}",
+                table_alias,
+                dialect.quote(self.meta.id_column())
+            );
+            sql.push_str(" WHERE ");
+            sql.push_str(&id_expr);
+            sql.push_str(" IN (SELECT ");
+            sql.push_str(&id_expr);
+            sql.push_str(" FROM ");
+            sql.push_str(&dialect.quote(self.meta.table));
+            sql.push_str(" AS ");
+            sql.push_str(&table_alias);
+            for join in &self.joins {
+                sql.push(' ');
+                sql.push_str(join);
+            }
+            self.append_where(&mut sql, &mut params);
+            sql.push(')');
+        }
+        SqlStatement { sql, params }
+    }
+
+    // ---- 子句拼装 ----
+
+    /// 返回规范化的 `(SQL 别名, 表达式, Rust 类型)` 列表。
+    pub(crate) fn extra_selects(&self) -> Vec<(String, String, RustType)> {
+        self.extra_selects
+            .iter()
+            .map(|(first, second, rust)| {
+                if looks_like_expression(first) {
+                    (normalize_select_alias(second), first.clone(), *rust)
+                } else {
+                    (normalize_select_alias(first), second.clone(), *rust)
+                }
+            })
+            .collect()
+    }
+
+    /// 按操作符生成 WHERE 子句；模糊匹配忽略大小写，IN 列表按字段类型重估参数。
+    fn append_where(&self, sql: &mut String, params: &mut Vec<SqlValue>) {
+        let dialect = self.dialect_impl();
+        let table_alias = self.quoted_alias();
+        let mut clauses = Vec::new();
+        // ---- 逐条件生成片段 ----
+        for cond in &self.conditions {
+            let field = self.meta.resolve(cond.column);
+            let column_expr = format!(
+                "{}.{}",
+                table_alias,
+                dialect.quote(cond.column)
+            );
+            let clause = match cond.op {
+                OperatorType::IsNull => Some(format!("{} IS NULL", column_expr)),
+                OperatorType::IsNotNull => Some(format!("{} IS NOT NULL", column_expr)),
+                OperatorType::Like
+                | OperatorType::NotLike
+                | OperatorType::StartsWith
+                | OperatorType::EndsWith => {
+                    let keyword = if cond.op == OperatorType::NotLike {
+                        "NOT LIKE"
+                    } else {
+                        "LIKE"
+                    };
+                    let pattern = match cond.op {
+                        OperatorType::StartsWith => format!("{}%", cond.value.as_text()),
+                        OperatorType::EndsWith => format!("%{}", cond.value.as_text()),
+                        _ => format!("%{}%", cond.value.as_text()),
+                    };
+                    let placeholder = push_param(params, SqlValue::Str(pattern), dialect);
+                    Some(format!(
+                        "LOWER({}) {} LOWER({})",
+                        column_expr, keyword, placeholder
+                    ))
+                }
+                OperatorType::In | OperatorType::NotIn => {
+                    let raw = cond.value.as_text();
+                    let items: Vec<&str> = raw
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    if items.is_empty() {
+                        None
+                    } else {
+                        let placeholders: Vec<String> = items
+                            .iter()
+                            .map(|item| {
+                                let value = field
+                                    .map(|f| coerce_value(f.rust, item))
+                                    .unwrap_or_else(|| SqlValue::Str((*item).to_string()));
+                                push_param(params, value, dialect)
+                            })
+                            .collect();
+                        let symbol = if cond.op == OperatorType::In { "IN" } else { "NOT IN" };
+                        Some(format!(
+                            "{} {} ({})",
+                            column_expr,
+                            symbol,
+                            placeholders.join(", ")
+                        ))
+                    }
+                }
+                other => {
+                    let value = match (&cond.value, field) {
+                        (SqlValue::Str(text), Some(f)) => coerce_value(f.rust, text),
+                        _ => cond.value.clone(),
+                    };
+                    let placeholder = push_param(params, value, dialect);
+                    Some(format!("{} {} {}", column_expr, other.symbol(), placeholder))
+                }
+            };
+            if let Some(clause) = clause {
+                clauses.push(clause);
+            }
+        }
+        // ---- 汇总 WHERE 子句 ----
+        if !clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+    }
+
+    /// 补齐全部非聚合选择列到 GROUP BY，避免数据库拒绝分组查询。
+    fn append_group_by(&self, sql: &mut String) {
+        if self.group_by.is_empty() {
+            return;
+        }
+        let dialect = self.dialect_impl();
+        let table_alias = self.quoted_alias();
+        let mut groups: Vec<String> = self.group_by.clone();
+        // 硬规则：GROUP BY 必须覆盖全部非聚合选择列。
+        for field in self.meta.column_fields() {
+            if field.ty == FieldType::AssociationModel || field.ty == FieldType::Aggregation {
+                continue;
+            }
+            let expr = format!("{}.{}", table_alias, dialect.quote(field.column));
+            if !groups.contains(&expr) {
+                groups.push(expr);
+            }
+        }
+        for (_, expr, _) in self.extra_selects() {
+            if !is_aggregate(&expr) && !groups.contains(&expr) {
+                groups.push(expr);
+            }
+        }
+        if !groups.is_empty() {
+            sql.push_str(" GROUP BY ");
+            sql.push_str(&groups.join(", "));
+        }
+    }
+
+    /// 追加排序与分页；聚合列排序不加表别名，SQLite 仅有偏移时补 `LIMIT -1`。
+    fn append_order_and_page(&self, sql: &mut String, params: &mut Vec<SqlValue>) {
+        let dialect = self.dialect_impl();
+        let table_alias = self.quoted_alias();
+        if !self.orders.is_empty() {
+            let items: Vec<String> = self
+                .orders
+                .iter()
+                .map(|order| {
+                    let expr = match self.meta.field_by_column(order.column) {
+                        Some(f) if f.ty == FieldType::Aggregation => dialect.quote(order.column),
+                        _ => format!("{}.{}", table_alias, dialect.quote(order.column)),
+                    };
+                    format!("{} {}", expr, if order.desc { "DESC" } else { "ASC" })
+                })
+                .collect();
+            sql.push_str(" ORDER BY ");
+            sql.push_str(&items.join(", "));
+        }
+        if let Some(limit) = self.limit {
+            let placeholder = push_param(params, SqlValue::Long(limit), dialect);
+            sql.push_str(" LIMIT ");
+            sql.push_str(placeholder.as_str());
+        } else if self.offset.is_some() && self.dialect == Dialect::Sqlite {
+            // SQLite 不允许单独写 OFFSET，用 LIMIT -1 表示不限制行数，偏移量仍走参数绑定。
+            sql.push_str(" LIMIT -1");
+        }
+        if let Some(offset) = self.offset {
+            let placeholder = push_param(params, SqlValue::Long(offset), dialect);
+            sql.push_str(" OFFSET ");
+            sql.push_str(placeholder.as_str());
+        }
+    }
+}
+
+/// 返回 PostgreSQL 默认方言下带引号的主表别名 `"t_"`，兼容历史静态调用。
+pub fn quoted_alias() -> String {
+    dialect_impl(Dialect::Postgres).quote(MAIN_ALIAS)
+}
+
+/// 生成选择列别名 `t_<column>`。
+pub fn select_alias(column: &str) -> String {
+    format!("{}{}", MAIN_ALIAS, column)
+}
+
+// ---- 辅助判定 ----
+/// 登记参数并返回当前方言的占位符，保证占位符与参数顺序一一对应。
+fn push_param(
+    params: &mut Vec<SqlValue>,
+    value: SqlValue,
+    dialect: &'static dyn SqlDialect,
+) -> String {
+    params.push(value);
+    dialect.placeholder(params.len())
+}
+
+/// 按字段承载类型把文本条件值转成对应的数据库参数，避免数值列与文本参数比较失败。
+fn coerce_value(rust: RustType, text: &str) -> SqlValue {
+    match rust {
+        RustType::Int => text.trim().parse::<i32>().map(SqlValue::Int).unwrap_or_else(|_| SqlValue::Str(text.to_string())),
+        RustType::Long => text.trim().parse::<i64>().map(SqlValue::Long).unwrap_or_else(|_| SqlValue::Str(text.to_string())),
+        RustType::Decimal => text
+            .trim()
+            .parse::<rust_decimal::Decimal>()
+            .map(SqlValue::Decimal)
+            .unwrap_or_else(|_| SqlValue::Str(text.to_string())),
+        RustType::Bool => match text.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "yes" => SqlValue::Bool(true),
+            "false" | "0" | "no" => SqlValue::Bool(false),
+            _ => SqlValue::Str(text.to_string()),
+        },
+        _ => SqlValue::Str(text.to_string()),
+    }
+}
+
+/// 为扩展选择列统一补 `t_` 前缀，已带前缀的别名保持原样。
+fn normalize_select_alias(alias: &str) -> String {
+    if alias.starts_with(MAIN_ALIAS) {
+        alias.to_string()
+    } else {
+        select_alias(alias)
+    }
+}
+
+/// 粗判扩展选择元组首项是表达式还是别名，以兼容两种调用顺序。
+fn looks_like_expression(text: &str) -> bool {
+    text.contains('(') || text.contains('.') || text.contains(' ') || text.contains('*')
+}
+
+/// 通过常见聚合函数关键字判断表达式是否属于聚合项。
+fn is_aggregate(expr: &str) -> bool {
+    let upper = expr.to_ascii_uppercase();
+    ["COUNT(", "SUM(", "AVG(", "MAX(", "MIN("]
+        .iter()
+        .any(|name| upper.contains(name))
+}

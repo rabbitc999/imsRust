@@ -1,0 +1,1 @@
+{% for group in groups %}<div class="nav-group">{{ group.name }}</div>{% for link in group.links %}<a class="nav-link{% if link.active %} on{% endif %}" href="{{ link.href }}">{{ link.label }}</a>{% endfor %}{% endfor %}

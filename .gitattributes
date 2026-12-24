@@ -1,0 +1,2 @@
+# 演示种子数据不纳入 GitHub 语言统计（避免 PLpgSQL 占比失真）
+seeds/*.sql linguist-detectable=false

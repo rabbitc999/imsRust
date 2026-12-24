@@ -1,0 +1,5 @@
+{% if hasTools %}
+本入口可用能力清单（按需使用，具体参数与限制见各项能力自身的说明；仅列出当前账号与本入口开放的能力）：
+{% for tool in tools %}{{ loop_index }}、{{ tool.name }}：{{ tool.guidance }}
+{% endfor %}
+{% endif %}

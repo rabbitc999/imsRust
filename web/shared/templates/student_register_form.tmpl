@@ -1,0 +1,36 @@
+<form data-register-form>
+  <div class="field"><label for="r-account">{{ accountLabel }}</label>
+    <input id="r-account" class="input" name="account" autocomplete="username" required maxlength="64" placeholder="{{ accountPlaceholder }}" />
+  </div>
+  <div class="field"><label for="r-name">{{ nameLabel }}</label>
+    <input id="r-name" class="input" name="name" required maxlength="32" placeholder="{{ namePlaceholder }}" />
+  </div>
+  <div class="row">
+    <div class="field grow"><label for="r-gender">{{ genderLabel }}</label>
+      <select id="r-gender" class="input" name="gender"><option value="男">男</option><option value="女">女</option></select>
+    </div>
+    <div class="field grow"><label for="r-cohort">{{ cohortLabel }}</label>
+      <input id="r-cohort" class="input" name="cohort" type="number" min="2020" max="2100" value="{{ defaultCohort }}" required />
+    </div>
+  </div>
+  <div class="field"><label for="r-email">{{ emailLabel }}</label>
+    <input id="r-email" class="input" name="email" type="email" autocomplete="email" required placeholder="{{ emailPlaceholder }}" />
+  </div>
+  <div class="field"><label for="r-code">{{ codeLabel }}</label>
+    <div class="row">
+      <input id="r-code" class="input grow" name="code" inputmode="numeric" required placeholder="{{ codePlaceholder }}" />
+      <button class="btn" type="button" data-send-code>{{ sendCodeLabel }}</button>
+    </div>
+  </div>
+  <div class="field"><label for="r-password">{{ passwordLabel }}</label>
+    <input id="r-password" class="input" name="password" type="password" autocomplete="new-password" required placeholder="{{ passwordPlaceholder }}" />
+  </div>
+  <div class="field"><label for="r-confirm">{{ confirmPasswordLabel }}</label>
+    <input id="r-confirm" class="input" name="confirmPassword" type="password" autocomplete="new-password" required placeholder="{{ confirmPasswordPlaceholder }}" />
+  </div>
+  <div class="error-box {{ errorClass }}" data-register-error>{{ notice }}</div>
+  <button class="btn primary" type="submit" style="width:100%">{{ submitLabel }}</button>
+  <div class="row" style="justify-content:flex-end;margin-top:12px">
+    <button class="btn ghost sm" type="button" data-back-login>{{ backLoginLabel }}</button>
+  </div>
+</form>

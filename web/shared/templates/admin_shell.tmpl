@@ -1,0 +1,23 @@
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="sidebar-brand">
+      {% if logoUrl %}<img src="{{ logoUrl }}" alt="" />{% endif %}
+      <span>{{ brand }}</span>
+    </div>
+    <nav class="sidebar-nav" data-nav></nav>
+    <div class="sidebar-foot">{{ userName }} · {{ username }}</div>
+  </aside>
+  <div class="main-area">
+    <header class="topbar">
+      <h2 data-title>{{ brand }}</h2>
+      <span class="grow"></span>
+      <button class="btn ghost sm" type="button" data-theme-toggle>{{ themeLabel }}</button>
+      <div class="user-menu" data-profile>
+        <span class="avatar">{{{ avatar }}}</span>
+        <span>{{ userName }}</span>
+      </div>
+      <button class="btn sm" type="button" data-logout>{{ logoutLabel }}</button>
+    </header>
+    <main class="page-body" id="page-root"></main>
+  </div>
+</div>

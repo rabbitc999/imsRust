@@ -1,0 +1,17 @@
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="sidebar-brand"><span>{{ brand }}</span></div>
+    <nav class="sidebar-nav" data-nav></nav>
+    <div class="sidebar-foot">{{ name }}{% if account %} · {{ account }}{% endif %}</div>
+  </aside>
+  <div class="main-area">
+    <header class="topbar">
+      <h2 data-title>{{ brand }}</h2>
+      <span class="grow"></span>
+      <button class="btn ghost sm" type="button" data-theme-toggle>{{ themeLabel }}</button>
+      <span class="muted small">{{ name }}</span>
+      <button class="btn sm" type="button" data-logout>{{ logoutLabel }}</button>
+    </header>
+    <main class="page-body" id="page-root"></main>
+  </div>
+</div>
