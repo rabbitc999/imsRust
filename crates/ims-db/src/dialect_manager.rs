@@ -2,8 +2,7 @@
 //!
 //! 所有 SQL 片段中的标识符（表名、列名、别名）只能来自 `ims_common::meta::ModelMeta`，
 //! 并按当前方言转义后写入 SQL；所有业务值一律通过占位符参数绑定，绝不拼接进 SQL 文本。
-//! 当前会话层执行器与结构同步仍以 PostgreSQL 为主，MySQL 与 SQLite 执行路径按阶段启用，
-//! 但本模块提供的方言语法与查询构建能力可独立使用与测试。
+//! 会话层与结构同步按连接方言分派到对应模板与执行通道，本模块提供可独立使用的方言语法与查询构建能力。
 
 use ims_common::meta::{FieldDef, FieldType, RustType};
 
@@ -214,6 +213,8 @@ impl SqlDialect for MySqlDialectImpl {
     }
 
     /// 生成 `ON DUPLICATE KEY UPDATE`，冲突由表上唯一键判定，无需列出冲突列。
+    ///
+    /// 表上索引（含联合唯一索引）须满足 `ims_db::policy` 的键长预算，本方法只负责生成后缀。
     fn upsert_suffix(&self, conflict_columns: &[&str], update_columns: &[&str]) -> String {
         // MySQL 由表上的唯一键/主键判定冲突，无需显式列出冲突列。
         let _ = conflict_columns;
@@ -597,6 +598,10 @@ mod tests {
             "ON DUPLICATE KEY UPDATE `dept_name` = VALUES(`dept_name`), `sort_no` = VALUES(`sort_no`)"
         );
         assert_eq!(my.upsert_suffix(&["dept_id"], &[]), "");
+        assert_eq!(
+            my.upsert_suffix(&["dept_id", "tenant_id"], &["dept_name"]),
+            "ON DUPLICATE KEY UPDATE `dept_name` = VALUES(`dept_name`)"
+        );
     }
 
     /// 验证连接串协议识别与错误信息不回显凭据。

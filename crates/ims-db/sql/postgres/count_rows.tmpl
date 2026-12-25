@@ -1,0 +1,2 @@
+{# 通用计数语句：from 为已转义的表与别名片段 #}
+SELECT COUNT(*) FROM {{ from }}{% for join in joins %} {{ join }}{% endfor %}{% if where %} WHERE {{ where }}{% endif %}

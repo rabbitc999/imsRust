@@ -1,0 +1,2 @@
+{# 创建唯一索引，SQLite 支持 IF NOT EXISTS #}
+CREATE UNIQUE INDEX IF NOT EXISTS {{ name }} ON {{ table }} ({{ column }})

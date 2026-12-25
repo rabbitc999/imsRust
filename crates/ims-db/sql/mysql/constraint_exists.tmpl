@@ -1,0 +1,2 @@
+{# 探测约束或同名唯一索引是否已存在 #}
+SELECT 1 FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND constraint_name = {{ p1 }} UNION ALL SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND index_name = {{ p2 }}

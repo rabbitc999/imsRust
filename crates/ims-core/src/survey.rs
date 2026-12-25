@@ -124,6 +124,7 @@ impl SurveyService {
             self.db.update(&mut tx, q_meta, &id, &row).await?;
             let mut del = Query::of(o_meta);
             del.where_eq("questionId", SqlValue::Str(id.clone()));
+            del.set_dialect(self.db.dialect());
             self.db.execute_on(&mut tx, &del.build_delete()).await?;
             id.clone()
         };
@@ -176,6 +177,7 @@ impl SurveyService {
         let mut tx = self.db.begin().await?;
         let mut del_opts = Query::of(o_meta);
         del_opts.where_eq("questionId", SqlValue::Str(id.to_string()));
+        del_opts.set_dialect(self.db.dialect());
         self.db.execute_on(&mut tx, &del_opts.build_delete()).await?;
         self.db.delete_by_id(&mut tx, q_meta, id).await?;
         self.audit

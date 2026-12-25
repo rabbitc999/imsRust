@@ -1,0 +1,2 @@
+{# 通用查询语句：columns/from/joins/where/group_by/order_by/page/lock 均为已转义片段 #}
+SELECT {{ columns }} FROM {{ from }}{% for join in joins %} {{ join }}{% endfor %}{% if where %} WHERE {{ where }}{% endif %}{% if group_by %} GROUP BY {{ group_by }}{% endif %}{% if order_by %} ORDER BY {{ order_by }}{% endif %}{% if page %} {{ page }}{% endif %}{% if lock %} {{ lock }}{% endif %}

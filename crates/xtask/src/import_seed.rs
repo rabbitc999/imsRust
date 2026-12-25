@@ -43,7 +43,9 @@ pub async fn run_import_seed(opts: &ImportSeedOptions) -> Result<()> {
     let db = Db::connect(&url)
         .await
         .map_err(|err| anyhow!("数据库连接失败，请确认数据库已启动且账号密码正确：{}", err))?;
-    let pool = db.pool();
+    let pool = db
+        .pg_pool()
+        .ok_or_else(|| anyhow!("当前数据库类型暂不支持种子导入，请切换为默认配置后重试"))?;
 
     // ---- 清空业务表并重建结构与初始数据 ----
     // 清空当前库全部业务表；保留迁移记录表，随后由服务初始化器重建表结构。

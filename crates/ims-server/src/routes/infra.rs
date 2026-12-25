@@ -63,11 +63,7 @@ pub async fn status(
                 ims_db::Dialect::Sqlite => "sqlite",
                 ims_db::Dialect::Postgres => "postgres",
             },
-            "mode": if state.dialect.current() == ims_db::Dialect::Postgres {
-                "标准运行"
-            } else {
-                "兼容模式（构建就绪）"
-            }
+            "mode": "标准运行"
         },
         "vueShell": {
             "enabled": config.server.vue_shell_enabled,

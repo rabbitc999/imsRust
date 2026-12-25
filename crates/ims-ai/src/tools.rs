@@ -11,7 +11,9 @@ use crate::prompt;
 use crate::types::{optional_object, query_params, required_str, McpServerConfig, ToolAccess, TurnAttachment};
 use ims_common::util::new_id;
 use ims_common::ApiError;
+use ims_db::dialect_manager::dialect_impl;
 use ims_db::query::SqlStatement;
+use ims_db::sql;
 use ims_db::value::SqlValue;
 use ims_security::{DataScope, LoginUser};
 use serde_json::{json, Map, Value};
@@ -710,11 +712,22 @@ async fn attach_record_file(
     let columns = ["name", "contentType", "size"]
         .iter().map(|field| file_meta.field(field).map(|f| f.column))
         .collect::<Option<Vec<_>>>().ok_or_else(|| "附件信息暂不可用".to_string())?;
+    let dialect = gate.services.db.dialect();
+    let impl_ = dialect_impl(dialect);
+    let columns = columns.iter().map(|column| impl_.quote(column)).collect::<Vec<_>>().join(", ");
+    let sql = sql::render(
+        dialect,
+        "select_rows",
+        &json!({
+            "columns": columns,
+            "from": impl_.quote(file_meta.table),
+            "joins": Vec::<String>::new(),
+            "where": format!("{} = {}", impl_.quote(file_meta.id_column()), impl_.placeholder(1)),
+        }),
+    )
+    .map_err(|_| "附件信息暂不可用".to_string())?;
     let stmt = SqlStatement {
-        sql: format!(
-            "SELECT \"{}\", \"{}\", \"{}\" FROM \"{}\" WHERE \"{}\" = $1",
-            columns[0], columns[1], columns[2], file_meta.table, file_meta.id_column()
-        ),
+        sql,
         params: vec![SqlValue::Str(file_id.clone())],
     };
     let rows = gate.services.db.query(&stmt).await.map_err(|_| "附件信息暂不可用".to_string())?;

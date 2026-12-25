@@ -53,7 +53,7 @@ impl Harness {
             .await
             .ok()?,
         );
-        let p = db.pool().clone();
+        let p = db.pg_pool()?.clone();
         sqlx::query("INSERT INTO sys_portal (setting_id, code, name, description, enabled, sort_no) VALUES ('p1','student','学生端','学生入口',true,1),('p2','teacher','教师端','教师入口',true,2)")
             .execute(&p).await.ok()?;
         sqlx::query("INSERT INTO dis_department (id, name, remark) VALUES ('d1','信息技术学院','')")

@@ -1,0 +1,2 @@
+{# 通用插入语句：columns 与 placeholders 均由元数据与当前方言生成 #}
+INSERT INTO {{ table }} ({{ columns }}) VALUES ({{ placeholders }}){% if suffix %} {{ suffix }}{% endif %}

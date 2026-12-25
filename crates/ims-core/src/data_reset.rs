@@ -4,12 +4,14 @@ use crate::registry::ModelRegistry;
 use crate::seed::DataInitializer;
 use ims_common::util::redact;
 use ims_common::ApiError;
+use ims_db::dialect_manager::dialect_impl;
 use ims_db::query::{Query, SqlStatement};
 use ims_db::session::Db;
+use ims_db::sql;
 use ims_db::value::SqlValue;
 use ims_security::{LoginUser, PasswordHasher};
 use parking_lot::Mutex;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -76,8 +78,20 @@ impl MaintenanceService {
         let column = meta.field("createdAt").ok_or_else(|| ApiError::internal("审计日志时间字段缺失"))?.column;
         let cutoff = (chrono::Local::now().naive_local() - chrono::Duration::days(days))
             .format("%Y-%m-%d %H:%M:%S").to_string();
+        let dialect = self.db.dialect();
+        let impl_ = dialect_impl(dialect);
+        let where_clause = format!(
+            "{} < {}",
+            impl_.quote(column),
+            impl_.placeholder(1)
+        );
+        let sql = sql::render(
+            dialect,
+            "delete_rows",
+            &json!({"target": impl_.quote(meta.table), "where": where_clause}),
+        )?;
         let stmt = SqlStatement {
-            sql: format!("DELETE FROM \"{}\" WHERE \"{}\" < $1", meta.table, column),
+            sql,
             params: vec![SqlValue::Str(cutoff)],
         };
         self.db.execute(&stmt).await

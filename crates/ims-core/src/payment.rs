@@ -16,9 +16,10 @@ use chrono::{Duration, NaiveDateTime};
 use ims_common::meta::{Model, ModelMeta, RustType};
 use ims_common::util::{format_datetime, now};
 use ims_common::ApiError;
-use ims_db::dialect::PostgresDialect;
-use ims_db::query::{quoted_alias, select_alias, Query, SqlStatement};
+use ims_db::dialect_manager::dialect_impl;
+use ims_db::query::{select_alias, Query, SqlStatement};
 use ims_db::session::{Db, Tx};
+use ims_db::sql;
 use ims_db::value::SqlValue;
 use ims_security::{LoginUser, PortalUser};
 use rand::RngCore;
@@ -285,9 +286,10 @@ impl PaymentService {
         let audit = self.audit.clone();
         let mode_name = current.mode.clone();
         let ip = ip.to_string();
-        db.transaction(|tx| {
+        db.transaction_strict(|tx| {
             Box::pin(async move {
                 let mut del = Query::of(meta);
+                del.set_dialect(handle.dialect());
                 del.where_value("settingKey", ims_common::meta::OperatorType::StartsWith, SqlValue::Str(SETTING_PREFIX.to_string()));
                 handle.execute_on(tx, &del.build_delete()).await?;
                 for (index, chunk) in encrypted.as_bytes().chunks(SETTING_CHUNK_SIZE).enumerate() {
@@ -387,7 +389,7 @@ impl PaymentService {
         }
         let db = self.db.clone();
         let handle = self.db.clone();
-        db.transaction(|tx| {
+        db.transaction_strict(|tx| {
             Box::pin(async move {
                 for (code, name, cents, quota, biz_type, sort_no) in missing {
                     let mut row = Map::new();
@@ -498,7 +500,7 @@ impl PaymentService {
         let profile_id = user.profile_id.clone();
         let biz_type = text(&product, "bizType").unwrap_or_default();
 
-        let (order_id, mock_token) = db.transaction(|tx| {
+        let (order_id, mock_token) = db.transaction_strict(|tx| {
             Box::pin(async move {
                 let mut row = Map::new();
                 row.insert("orderNo".into(), Value::String(order_no.clone()));
@@ -700,7 +702,7 @@ impl PaymentService {
         let account = user.account.clone();
         let target = order_id.to_string();
         let ip = ip.to_string();
-        db.transaction(|tx| {
+        db.transaction_strict(|tx| {
             Box::pin(async move {
                 // ---- 锁定订单并校验入口归属与待支付状态 ----
                 let order = lock_row(tx, order_meta, "id", SqlValue::Str(target.clone())).await?
@@ -896,7 +898,7 @@ impl PaymentService {
         let db = self.db.clone();
         let handle = self.db.clone();
         let meta = self.meta(PayTransaction::key())?;
-        db.transaction(|tx| {
+        db.transaction_strict(|tx| {
             Box::pin(async move {
                 handle.insert(tx, meta, &row).await?;
                 Ok(())
@@ -960,7 +962,7 @@ impl PaymentService {
         let product_meta = self.meta(PayProduct::key())?;
         let token_owned = token.to_string();
         let ip_owned = ip.to_string();
-        db.transaction(|tx| {
+        db.transaction_strict(|tx| {
             Box::pin(async move {
                 let tx_row = lock_row(tx, tx_meta, "idempotencyKey", SqlValue::Str(token_owned.clone())).await?
                     .ok_or_else(|| ApiError::not_found("支付凭证不存在或已失效"))?;
@@ -1116,11 +1118,15 @@ async fn apply_mapped_effect(
     };
     let Some(where_name) = where_field else { return Ok(false) };
     let Some(where_field) = meta.field(where_name) else { return Ok(false) };
-    let col = PostgresDialect::quote(field.column);
-    let where_col = PostgresDialect::quote(where_field.column);
-    let table = PostgresDialect::quote(meta.table);
-    let (sql, value) = if mapping.mode.eq_ignore_ascii_case("INCREMENT") {
-        (format!("UPDATE {} SET {} = COALESCE({}, 0) + $1 WHERE {} = $2", table, col, col, where_col), SqlValue::Long(1))
+    let dialect = db.dialect();
+    let impl_ = dialect_impl(dialect);
+    let col = impl_.quote(field.column);
+    let where_col = impl_.quote(where_field.column);
+    let table = impl_.quote(meta.table);
+    let p1 = impl_.placeholder(1);
+    let p2 = impl_.placeholder(2);
+    let (assignments, value) = if mapping.mode.eq_ignore_ascii_case("INCREMENT") {
+        (format!("{} = COALESCE({}, 0) + {}", col, col, p1), SqlValue::Long(1))
     } else {
         let flag = match field.rust {
             RustType::Bool => SqlValue::Bool(true),
@@ -1128,8 +1134,17 @@ async fn apply_mapped_effect(
             RustType::Long => SqlValue::Long(1),
             _ => SqlValue::Str("QUALIFIED".to_string()),
         };
-        (format!("UPDATE {} SET {} = $1 WHERE {} = $2", table, col, where_col), flag)
+        (format!("{} = {}", col, p1), flag)
     };
+    let sql = sql::render(
+        dialect,
+        "update_rows",
+        &json!({
+            "table": table,
+            "assignments": assignments,
+            "where": format!("{} = {}", where_col, p2),
+        }),
+    )?;
     let stmt = SqlStatement { sql, params: vec![value, SqlValue::Str(target.to_string())] };
     Ok(db.execute_on(tx, &stmt).await? > 0)
 }
@@ -1372,16 +1387,35 @@ async fn lock_row(
     let Some(field) = meta.field(field_name) else {
         return Err(ApiError::bad_request("查询字段不正确"));
     };
+    let dialect = tx.dialect();
+    let impl_ = dialect_impl(dialect);
+    let alias = impl_.quote("t_");
     let columns = meta.column_fields();
-    let select = columns.iter().map(|f| {
-        format!("{}.{} AS {}", quoted_alias(), PostgresDialect::quote(f.column), PostgresDialect::quote(&select_alias(f.column)))
-    }).collect::<Vec<_>>().join(", ");
-    let stmt = SqlStatement {
-        sql: format!("SELECT {} FROM {} AS {} WHERE {}.{} = $1 FOR UPDATE",
-            select, PostgresDialect::quote(meta.table), quoted_alias(), quoted_alias(), PostgresDialect::quote(field.column)),
-        params: vec![value],
-    };
-    let rows = Db::query_on(&mut **tx, &stmt).await?;
+    let select = columns
+        .iter()
+        .map(|f| {
+            format!(
+                "{}.{} AS {}",
+                alias,
+                impl_.quote(f.column),
+                impl_.quote(&select_alias(f.column))
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = sql::render(
+        dialect,
+        "select_rows",
+        &json!({
+            "columns": select,
+            "from": format!("{} AS {}", impl_.quote(meta.table), alias),
+            "joins": Vec::<String>::new(),
+            "where": format!("{}.{} = {}", alias, impl_.quote(field.column), impl_.placeholder(1)),
+            "lock": sql::for_update_clause(dialect),
+        }),
+    )?;
+    let stmt = SqlStatement { sql, params: vec![value] };
+    let rows = Db::query_tx(tx, &stmt).await?;
     Ok(rows.into_iter().next().map(|values| {
         let mut row = Map::new();
         for (index, field) in columns.iter().enumerate() {

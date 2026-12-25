@@ -1,0 +1,2 @@
+{# 读取当前 schema 下表的已有列名 #}
+SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = {{ p1 }}

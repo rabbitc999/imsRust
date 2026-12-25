@@ -50,6 +50,10 @@ max_connections = 10
 connect_timeout_secs = 10
 # 连接加密策略：prefer 优先加密、disable 不加密、require 强制加密
 ssl_mode = "prefer"
+# MySQL 事务模式：strict 严格短事务（默认）、autocommit_first 自动提交优先
+mysql_tx_mode = "strict"
+# MySQL 单索引键长上限（字节），按实例行格式与页大小设置，默认 3072（DYNAMIC / 16KB 页）
+mysql_index_key_limit = 3072
 
 # Redis 可选缓存与消息基础设施
 [redis]

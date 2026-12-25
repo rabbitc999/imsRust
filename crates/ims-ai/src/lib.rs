@@ -42,7 +42,9 @@ use ims_common::util::new_id;
 use ims_common::ApiError;
 use ims_core::hooks::builtin::AI_CONFIG_VERSION;
 use ims_core::AppServices;
+use ims_db::dialect_manager::dialect_impl;
 use ims_db::query::SqlStatement;
+use ims_db::sql;
 use ims_db::value::SqlValue;
 use ims_security::LoginUser;
 use serde_json::{json, Map, Value};
@@ -613,9 +615,21 @@ impl AiEngine {
         let cols = ["name", "contentType", "data"]
             .iter().map(|k| meta.field(k).map(|f| f.column))
             .collect::<Option<Vec<_>>>().ok_or_else(|| ApiError::internal("附件信息暂不可用"))?;
+        let dialect = self.services.db.dialect();
+        let impl_ = dialect_impl(dialect);
+        let columns = cols.iter().map(|column| impl_.quote(column)).collect::<Vec<_>>().join(", ");
+        let sql = sql::render(
+            dialect,
+            "select_rows",
+            &json!({
+                "columns": columns,
+                "from": impl_.quote(meta.table),
+                "joins": Vec::<String>::new(),
+                "where": format!("{} = {}", impl_.quote(meta.id_column()), impl_.placeholder(1)),
+            }),
+        )?;
         let stmt = SqlStatement {
-            sql: format!("SELECT \"{}\", \"{}\", \"{}\" FROM \"{}\" WHERE \"{}\" = $1",
-                cols[0], cols[1], cols[2], meta.table, meta.id_column()),
+            sql,
             params: vec![SqlValue::Str(id.to_string())],
         };
         let rows = self.services.db.query(&stmt).await?;

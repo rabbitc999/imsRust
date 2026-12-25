@@ -1,0 +1,2 @@
+{# 通用更新语句：assignments 与 where 均由元数据与当前方言生成 #}
+UPDATE {{ table }} SET {{ assignments }}{% if where %} WHERE {{ where }}{% endif %}

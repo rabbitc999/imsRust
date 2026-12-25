@@ -1,0 +1,2 @@
+{# 探测约束或同名唯一索引是否已存在 #}
+SELECT 1 FROM pg_constraint WHERE conname = {{ p1 }} UNION ALL SELECT 1 FROM pg_class WHERE relname = {{ p1 }} AND relkind = 'i'

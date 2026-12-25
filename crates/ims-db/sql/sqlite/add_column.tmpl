@@ -1,0 +1,2 @@
+{# 补充缺失列；SQLite 不支持 ADD COLUMN IF NOT EXISTS，由调用方先探测 #}
+ALTER TABLE {{ table }} ADD COLUMN {{ column }} {{ column_type }}

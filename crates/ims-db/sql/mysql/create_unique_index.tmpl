@@ -1,0 +1,2 @@
+{# 创建唯一索引；MySQL 不支持 CREATE INDEX IF NOT EXISTS，由调用方先探测 #}
+CREATE UNIQUE INDEX {{ name }} ON {{ table }} ({{ column }})

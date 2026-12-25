@@ -152,6 +152,10 @@ pub struct DatabaseConfig {
     pub connect_timeout_secs: u64,
     /// 连接加密策略：`prefer` 优先加密、`disable` 不加密、`require` 强制加密。
     pub ssl_mode: String,
+    /// MySQL 事务模式：`strict` 严格短事务（默认）、`autocommit_first` 自动提交优先。
+    pub mysql_tx_mode: String,
+    /// MySQL 单索引键长上限（字节），默认 3072；用于按实例行格式与页大小约束联合索引。
+    pub mysql_index_key_limit: usize,
 }
 
 /// 默认 PostgreSQL 连接与 10 条连接池上限。
@@ -164,6 +168,8 @@ impl Default for DatabaseConfig {
             max_connections: 10,
             connect_timeout_secs: 10,
             ssl_mode: "prefer".into(),
+            mysql_tx_mode: "strict".into(),
+            mysql_index_key_limit: 3072,
         }
     }
 }
@@ -586,6 +592,19 @@ impl AppConfig {
             return Err(ConfigError::Invalid(format!(
                 "[database] dialect 当前为「{}」，仅支持 postgres、mysql 或 sqlite",
                 self.database.dialect
+            )));
+        }
+        let tx_mode = self.database.mysql_tx_mode.trim().to_ascii_lowercase();
+        if !matches!(tx_mode.as_str(), "autocommit_first" | "strict") {
+            return Err(ConfigError::Invalid(format!(
+                "[database] mysql_tx_mode 当前为「{}」，仅支持 strict 或 autocommit_first",
+                self.database.mysql_tx_mode
+            )));
+        }
+        if !(256..=3072).contains(&self.database.mysql_index_key_limit) {
+            return Err(ConfigError::Invalid(format!(
+                "[database] mysql_index_key_limit 当前为「{}」，仅支持 256 到 3072 字节",
+                self.database.mysql_index_key_limit
             )));
         }
 

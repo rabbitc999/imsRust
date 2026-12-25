@@ -13,8 +13,9 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde_json::{Number, Value};
 use sqlx::decode::Decode;
+use sqlx::mysql::MySqlValueRef;
 use sqlx::postgres::{PgValueFormat, PgValueRef};
-use sqlx::{TypeInfo, ValueRef};
+use sqlx::{Row, TypeInfo, ValueRef};
 use std::str::FromStr;
 
 /// 一次 SQL 绑定所能承载的强类型值。
@@ -198,50 +199,43 @@ impl SqlValue {
         if v.is_null() {
             return Ok(Self::Null);
         }
-        // ---- 读取列类型信息并准备统一解码错误 ----
+        // ---- 读取列类型信息并按 PostgreSQL 列类型分派解码 ----
         let type_info = v.type_info();
         let name = type_info.name();
-        let decode_err = |_| ApiError::internal("读取数据时遇到无法识别的内容");
-        // ---- 按 PostgreSQL 列类型分派解码 ----
         let value = match name {
             "VARCHAR" | "TEXT" | "BPCHAR" | "CHAR" | "NAME" | "CITEXT" => {
-                Self::Str(String::decode(v.clone()).map_err(decode_err)?)
+                Self::Str(decode_pg::<String>(v.clone())?)
             }
             "INT2" | "SMALLINT" => {
-                Self::Int(i32::from(i16::decode(v.clone()).map_err(decode_err)?))
+                Self::Int(i32::from(decode_pg::<i16>(v.clone())?))
             }
-            "INT4" | "INT" | "INTEGER" => Self::Int(i32::decode(v.clone()).map_err(decode_err)?),
-            "INT8" | "BIGINT" => Self::Long(i64::decode(v.clone()).map_err(decode_err)?),
-            "NUMERIC" | "DECIMAL" => {
-                Self::Decimal(Decimal::decode(v.clone()).map_err(decode_err)?)
-            }
+            "INT4" | "INT" | "INTEGER" => Self::Int(decode_pg::<i32>(v.clone())?),
+            "INT8" | "BIGINT" => Self::Long(decode_pg::<i64>(v.clone())?),
+            "NUMERIC" | "DECIMAL" => Self::Decimal(decode_pg::<Decimal>(v.clone())?),
             "FLOAT4" | "REAL" => {
-                let f = f32::decode(v.clone()).map_err(decode_err)?;
-                Self::Decimal(Decimal::from_str(&f.to_string()).map_err(|_| {
-                    ApiError::internal("读取数据时遇到无法识别的内容")
-                })?)
+                let f = decode_pg::<f32>(v.clone())?;
+                Self::Decimal(parse_decoded_float(f.to_string())?)
             }
             "FLOAT8" | "DOUBLE PRECISION" => {
-                let f = f64::decode(v.clone()).map_err(decode_err)?;
-                Self::Decimal(Decimal::from_str(&f.to_string()).map_err(|_| {
-                    ApiError::internal("读取数据时遇到无法识别的内容")
-                })?)
+                let f = decode_pg::<f64>(v.clone())?;
+                Self::Decimal(parse_decoded_float(f.to_string())?)
             }
-            "BOOL" | "BOOLEAN" => Self::Bool(bool::decode(v.clone()).map_err(decode_err)?),
-            "DATE" => Self::Date(NaiveDate::decode(v.clone()).map_err(decode_err)?),
-            "TIMESTAMP" => {
-                Self::DateTime(NaiveDateTime::decode(v.clone()).map_err(decode_err)?)
-            }
+            "BOOL" | "BOOLEAN" => Self::Bool(decode_pg::<bool>(v.clone())?),
+            "DATE" => Self::Date(decode_pg::<NaiveDate>(v.clone())?),
+            "TIMESTAMP" => Self::DateTime(decode_pg::<NaiveDateTime>(v.clone())?),
             "TIMESTAMPTZ" => {
-                let dt = chrono::DateTime::<chrono::Utc>::decode(v.clone())
-                    .map_err(decode_err)?;
+                let dt = decode_pg::<chrono::DateTime<chrono::Utc>>(v.clone())?;
                 Self::DateTime(dt.naive_utc())
             }
-            "BYTEA" => Self::Bytes(Vec::<u8>::decode(v.clone()).map_err(decode_err)?),
+            "BYTEA" => Self::Bytes(decode_pg::<Vec<u8>>(v.clone())?),
             // ---- 未知类型的协议兜底 ----
             _ => {
                 if v.format() == PgValueFormat::Text {
-                    Self::Str(v.as_str().map_err(decode_err)?.to_string())
+                    Self::Str(
+                        v.as_str()
+                            .map_err(|_| ApiError::internal("读取数据时遇到无法识别的内容"))?
+                            .to_string(),
+                    )
                 } else {
                     return Err(ApiError::internal("读取数据时遇到无法识别的内容"));
                 }
@@ -249,6 +243,105 @@ impl SqlValue {
         };
         Ok(value)
     }
+
+    /// 依据 MySQL 返回的列类型信息动态解码，供元数据驱动的查询使用。
+    ///
+    /// 按驱动上报的列类型名分派解码；布尔列由 `TINYINT(1)` 承载，按整数读出后由
+    /// [`SqlValue::to_json`] 还原为 JSON 布尔；未知类型退化为文本，避免把驱动细节暴露给用户。
+    pub fn from_mysql_value(v: &MySqlValueRef<'_>) -> Result<Self, ApiError> {
+        if v.is_null() {
+            return Ok(Self::Null);
+        }
+        // ---- 读取列类型信息并按 MySQL 列类型分派解码 ----
+        let type_info = v.type_info();
+        let name = type_info.name();
+        let value = match name {
+            "TINYINT" => Self::Int(i32::from(decode_mysql::<i8>(v.clone())?)),
+            "TINYINT UNSIGNED" => Self::Int(i32::from(decode_mysql::<u8>(v.clone())?)),
+            "SMALLINT" | "YEAR" => Self::Int(i32::from(decode_mysql::<i16>(v.clone())?)),
+            "SMALLINT UNSIGNED" => Self::Int(i32::from(decode_mysql::<u16>(v.clone())?)),
+            "INT" | "MEDIUMINT" => Self::Int(decode_mysql::<i32>(v.clone())?),
+            "INT UNSIGNED" | "MEDIUMINT UNSIGNED" => {
+                Self::Long(i64::from(decode_mysql::<u32>(v.clone())?))
+            }
+            "BIGINT" => Self::Long(decode_mysql::<i64>(v.clone())?),
+            "BIGINT UNSIGNED" => {
+                let n = decode_mysql::<u64>(v.clone())?;
+                i64::try_from(n).map(Self::Long).unwrap_or(Self::Str(n.to_string()))
+            }
+            "DECIMAL" | "NEWDECIMAL" => Self::Decimal(decode_mysql::<Decimal>(v.clone())?),
+            "FLOAT" => {
+                let f = decode_mysql::<f32>(v.clone())?;
+                Self::Decimal(parse_decoded_float(f.to_string())?)
+            }
+            "DOUBLE" => {
+                let f = decode_mysql::<f64>(v.clone())?;
+                Self::Decimal(parse_decoded_float(f.to_string())?)
+            }
+            "DATE" => Self::Date(decode_mysql::<NaiveDate>(v.clone())?),
+            "DATETIME" | "TIMESTAMP" => Self::DateTime(decode_mysql::<NaiveDateTime>(v.clone())?),
+            "BLOB" | "TINYBLOB" | "MEDIUMBLOB" | "LONGBLOB" | "VARBINARY" | "BINARY" => {
+                Self::Bytes(decode_mysql::<Vec<u8>>(v.clone())?)
+            }
+            _ => Self::Str(decode_mysql::<String>(v.clone())?),
+        };
+        Ok(value)
+    }
+
+    /// 依据 SQLite 行的存储类别动态解码：整数、浮点、文本与二进制四类存储值。
+    ///
+    /// SQLite 日期与时间统一按文本存储，小数按数值亲和存储；整数优先收敛为 32 位，
+    /// 超出范围时保留 64 位，布尔由整数还原为 JSON 布尔。由于 SQLite 值引用不可克隆，
+    /// 本方法先读取类型标签，再按标签通过行接口取对应 Rust 类型。
+    pub fn from_sqlite_row(row: &sqlx::sqlite::SqliteRow, ordinal: usize) -> Result<Self, ApiError> {
+        // ---- 读取类型标签与空值标记 ----
+        let (is_null, kind) = {
+            let raw = row
+                .try_get_raw(ordinal)
+                .map_err(|_| decode_error())?;
+            (raw.is_null(), raw.type_info().name().to_string())
+        };
+        if is_null {
+            return Ok(Self::Null);
+        }
+        // ---- 按 SQLite 存储类别分派解码 ----
+        let value = match kind.as_str() {
+            "INTEGER" => match row.try_get::<i32, _>(ordinal) {
+                Ok(n) => Self::Int(n),
+                Err(_) => Self::Long(row.try_get::<i64, _>(ordinal).map_err(|_| decode_error())?),
+            },
+            "REAL" => {
+                let f = row.try_get::<f64, _>(ordinal).map_err(|_| decode_error())?;
+                Self::Decimal(parse_decoded_float(f.to_string())?)
+            }
+            "TEXT" => Self::Str(row.try_get::<String, _>(ordinal).map_err(|_| decode_error())?),
+            "BLOB" => Self::Bytes(row.try_get::<Vec<u8>, _>(ordinal).map_err(|_| decode_error())?),
+            _ => Self::Str(row.try_get::<String, _>(ordinal).map_err(|_| decode_error())?),
+        };
+        Ok(value)
+    }
+}
+
+// ---- 各驱动动态解码辅助 ----
+
+/// 统一解码错误：只返回业务语言提示，不暴露驱动或列类型名。
+fn decode_error() -> ApiError {
+    ApiError::internal("读取数据时遇到无法识别的内容")
+}
+
+/// 把浮点数列值转成十进制小数，避免浮点显示误差。
+fn parse_decoded_float(text: String) -> Result<Decimal, ApiError> {
+    Decimal::from_str(&text).map_err(|_| decode_error())
+}
+
+/// 按 PostgreSQL 驱动解码指定 Rust 类型。
+fn decode_pg<'r, T: Decode<'r, sqlx::Postgres>>(v: PgValueRef<'r>) -> Result<T, ApiError> {
+    T::decode(v).map_err(|_| decode_error())
+}
+
+/// 按 MySQL 驱动解码指定 Rust 类型。
+fn decode_mysql<'r, T: Decode<'r, sqlx::MySql>>(v: MySqlValueRef<'r>) -> Result<T, ApiError> {
+    T::decode(v).map_err(|_| decode_error())
 }
 
 // ---- 解析细节 ----

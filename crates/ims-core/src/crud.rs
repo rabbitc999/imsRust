@@ -12,12 +12,15 @@ use crate::registry::ModelRegistry;
 use ims_common::meta::{FieldDef, FieldType, ModelMeta, OperatorType, RustType, SqlFunction};
 use ims_common::util::{format_date, format_datetime, new_id, now, NO_MATCH};
 use ims_common::ApiError;
+use ims_db::dialect_manager::{dialect_impl, Dialect};
+use ims_db::integrity::{ensure_associations_exist, ensure_no_incoming_references, needs_app_integrity};
 use ims_db::query::{Query, SqlStatement};
 use ims_db::session::Db;
+use ims_db::sql;
 use ims_db::value::SqlValue;
 use ims_security::{DataScope, LoginUser};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -204,7 +207,7 @@ impl CrudService {
         meta: &'static ModelMeta,
         params: &BTreeMap<String, String>,
     ) -> Result<Query<'static>, ApiError> {
-        let mut query = Query::of(meta);
+        let mut query = Query::with_dialect(meta, self.db.dialect());
         // ---- 数据范围与关键字、字段筛选 ----
         self.apply_scope(user, meta, &mut query)?;
         self.apply_keyword(user, meta, &mut query, params.get("kw")).await?;
@@ -264,6 +267,10 @@ impl CrudService {
         row.insert(meta.id_field().name.into(), Value::String(id.clone()));
         // ---- 事务内执行钩子、写入实体与审计 ----
         let mut tx = self.db.begin().await?;
+        // ---- MySQL 无外键时先做应用层关联存在性校验 ----
+        if needs_app_integrity(self.db.dialect()) {
+            ensure_associations_exist(&self.db, &mut tx, meta, &row, |key| self.registry.get(key)).await?;
+        }
         {
             let mut ctx = HookContext { db: &self.db, tx: &mut tx, meta, registry: self.registry, row: &mut row, user };
             for hook in self.hooks.for_key(key) {
@@ -312,6 +319,10 @@ impl CrudService {
         fill_update_defaults(meta, &mut row);
         // ---- 事务内执行前后钩子、更新与审计 ----
         let mut tx = self.db.begin().await?;
+        // ---- MySQL 无外键时先做应用层关联存在性校验 ----
+        if needs_app_integrity(self.db.dialect()) {
+            ensure_associations_exist(&self.db, &mut tx, meta, &row, |key| self.registry.get(key)).await?;
+        }
         {
             let mut ctx = HookContext { db: &self.db, tx: &mut tx, meta, registry: self.registry, row: &mut row, user };
             for hook in self.hooks.for_key(key) {
@@ -343,6 +354,11 @@ impl CrudService {
         }
         // ---- 事务内执行钩子、删除与审计 ----
         let mut tx = self.db.begin().await?;
+        // ---- MySQL 无外键与级联删除时先校验反向引用 ----
+        if needs_app_integrity(self.db.dialect()) {
+            let metas = self.registry.all();
+            ensure_no_incoming_references(&self.db, &mut tx, meta, id, &metas).await?;
+        }
         {
             let mut ctx = HookContext { db: &self.db, tx: &mut tx, meta, registry: self.registry, row: &mut row.clone(), user };
             for hook in self.hooks.for_key(key) {
@@ -504,15 +520,27 @@ impl CrudService {
                 // ---- 文本、数值、日期字段直接做 LOWER LIKE 匹配 ----
             match field.ty {
                 FieldType::Text | FieldType::Number | FieldType::Date => {
+                    // ---- 按当前方言生成标识符、文本转换与占位符 ----
+                    let dialect = self.db.dialect();
+                    let impl_ = dialect_impl(dialect);
+                    let alias = impl_.quote("t_");
+                    let column = format!("{}.{}", alias, impl_.quote(field.column));
                     let expr = if field.ty == FieldType::Text {
-                        format!("\"t_\".\"{}\"", field.column)
+                        column
                     } else {
-                        format!("CAST(\"t_\".\"{}\" AS TEXT)", field.column)
+                        impl_.text_cast(&column)
                     };
-                    let sql = format!(
-                        "SELECT \"t_\".\"{}\" FROM \"{}\" AS \"t_\" WHERE LOWER({}) LIKE LOWER($1)",
-                        meta.id_column(), meta.table, expr
-                    );
+                    let p1 = impl_.placeholder(1);
+                    let sql = sql::render(
+                        dialect,
+                        "select_rows",
+                        &json!({
+                            "columns": format!("{}.{}", alias, impl_.quote(meta.id_column())),
+                            "from": format!("{} AS {}", impl_.quote(meta.table), alias),
+                            "joins": Vec::<String>::new(),
+                            "where": format!("LOWER({}) LIKE LOWER({})", expr, p1),
+                        }),
+                    )?;
                     let stmt = SqlStatement { sql, params: vec![SqlValue::Str(pattern.clone())] };
                     for row in self.db.query(&stmt).await? {
                         if let Some(SqlValue::Str(id)) = row.first() {
@@ -574,14 +602,22 @@ impl CrudService {
         ids: &mut Vec<String>,
     ) -> Result<(), ApiError> {
         // ---- 占位符数量随值列表生成，列名均取自元数据 ----
-        let placeholders: Vec<String> = (1..=values.len()).map(|i| format!("${}", i)).collect();
-        let sql = format!(
-            "SELECT \"t_\".\"{}\" FROM \"{}\" AS \"t_\" WHERE \"t_\".\"{}\" IN ({})",
-            meta.id_column(),
-            meta.table,
-            column,
-            placeholders.join(", ")
-        );
+        let dialect = self.db.dialect();
+        let impl_ = dialect_impl(dialect);
+        let alias = impl_.quote("t_");
+        let placeholders: Vec<String> = (1..=values.len())
+            .map(|index| impl_.placeholder(index))
+            .collect();
+        let sql = sql::render(
+            dialect,
+            "select_rows",
+            &json!({
+                "columns": format!("{}.{}", alias, impl_.quote(meta.id_column())),
+                "from": format!("{} AS {}", impl_.quote(meta.table), alias),
+                "joins": Vec::<String>::new(),
+                "where": format!("{}.{} IN ({})", alias, impl_.quote(column), placeholders.join(", ")),
+            }),
+        )?;
         let stmt = SqlStatement {
             sql,
             params: values.iter().cloned().map(SqlValue::Str).collect(),
@@ -670,25 +706,35 @@ impl CrudService {
         Ok(())
     }
 
-    /// 关联对象与聚合列的 JOIN 装配，别名统一 `t_` 前缀。
+    /// 关联对象与聚合列的 JOIN 装配，别名统一 `t_` 前缀，标识符按当前方言转义。
     fn apply_joins(&self, user: &LoginUser, meta: &ModelMeta, query: &mut Query<'_>) {
-        let mut group_by = vec![format!("\"t_\".\"{}\"", meta.id_column())];
+        let dialect = query.dialect;
+        let impl_ = dialect_impl(dialect);
+        let main_alias = impl_.quote("t_");
+        let mut group_by = vec![format!("{}.{}", main_alias, impl_.quote(meta.id_column()))];
+        // ---- 关联对象 JOIN 与展示字段拼接 ----
         for field in meta.column_fields() {
             if field.ty == FieldType::AssociationModel && self.meta.can_read_field(user, field) {
                 if let Some(target_key) = field.by_model {
                     if let Some(target) = self.registry.get(target_key) {
                         let alias = format!("t_assoc_{}", target_key);
                         let join = format!(
-                            "LEFT JOIN \"{}\" AS \"{}\" ON \"{}\".\"{}\" = \"{}\".\"{}\"",
-                            target.table, alias, "t_", field.column, alias, target.id_column()
+                            "LEFT JOIN {} AS {} ON {}.{} = {}.{}",
+                            impl_.quote(target.table),
+                            impl_.quote(&alias),
+                            main_alias,
+                            impl_.quote(field.column),
+                            impl_.quote(&alias),
+                            impl_.quote(target.id_column())
                         );
                         query.joins.push(join);
-                        let display_expr = display_sql_expr(target, &alias);
+                        let display_expr = display_sql_expr(dialect, target, &alias);
                         query.extra_selects.push((field.name.to_string(), display_expr, RustType::Str));
                     }
                 }
             }
         }
+        // ---- 聚合字段 JOIN 与聚合表达式 ----
         for field in meta.aggregate_fields() {
             if !self.meta.can_read_field(user, field) {
                 continue;
@@ -696,12 +742,13 @@ impl CrudService {
             let Some(target_key) = field.by_model else { continue };
             let Some(target) = self.registry.get(target_key) else { continue };
             let alias = format!("t_agg_{}", field.name);
-            let (join, expr) = aggregation_join(meta, target, field, &alias);
+            let (join, expr) = aggregation_join(dialect, meta, target, field, &alias);
             query.joins.push(join);
             query.extra_selects.push((field.name.to_string(), expr, field.rust));
         }
+        // ---- 分组覆盖所有非聚合列 ----
         for field in meta.column_fields() {
-            group_by.push(format!("\"t_\".\"{}\"", field.column));
+            group_by.push(format!("{}.{}", main_alias, impl_.quote(field.column)));
         }
         if !query.extra_selects.is_empty() {
             query.group_by = group_by;
@@ -1068,7 +1115,11 @@ pub fn convert_value(field: &FieldDef, raw: &str) -> Result<SqlValue, ApiError> 
 }
 
 /// 将 ModelMeta.display 模板编译为 SQL 拼接表达式，占位符来自元数据字段。
-fn display_sql_expr(target: &ModelMeta, alias: &str) -> String {
+///
+/// PostgreSQL 保持 `::TEXT` 与 `||` 以兼容原有语句；MySQL 使用 `CAST(... AS CHAR)` 与
+/// `CONCAT(...)`；SQLite 使用 `CAST(... AS TEXT)` 与 `||`。
+fn display_sql_expr(dialect: Dialect, target: &ModelMeta, alias: &str) -> String {
+    let impl_ = dialect_impl(dialect);
     let template = if target.display.is_empty() { "${name}" } else { target.display };
     let mut parts: Vec<String> = Vec::new();
     let mut rest = template;
@@ -1086,7 +1137,13 @@ fn display_sql_expr(target: &ModelMeta, alias: &str) -> String {
                     parts.push("''".to_string());
                 } else {
                     // ---- 未知字段输出空串，避免拼接非法列引用 ----
-                    parts.push(format!("COALESCE(\"{}\".\"{}\"::TEXT, '')", alias, column));
+                    let col = format!("{}.{}", impl_.quote(alias), impl_.quote(column));
+                    let expr = match dialect {
+                        Dialect::Postgres => format!("COALESCE({col}::TEXT, '')"),
+                        Dialect::MySql => format!("COALESCE(CAST({col} AS CHAR), '')"),
+                        Dialect::Sqlite => format!("COALESCE(CAST({col} AS TEXT), '')"),
+                    };
+                    parts.push(expr);
                 }
                 rest = &after[end + 1..];
             }
@@ -1102,6 +1159,8 @@ fn display_sql_expr(target: &ModelMeta, alias: &str) -> String {
     }
     if parts.is_empty() {
         "''".to_string()
+    } else if dialect == Dialect::MySql {
+        format!("CONCAT({})", parts.join(", "))
     } else {
         parts.join(" || ")
     }
@@ -1112,13 +1171,17 @@ fn quote_literal(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-/// 生成聚合字段的 JOIN 与 SQL 表达式，别名统一 `t_` 前缀。
+/// 生成聚合字段的 JOIN 与 SQL 表达式，别名统一 `t_` 前缀并按方言转义标识符。
 fn aggregation_join(
+    dialect: Dialect,
     owner: &ModelMeta,
     target: &ModelMeta,
     field: &FieldDef,
     alias: &str,
 ) -> (String, String) {
+    let impl_ = dialect_impl(dialect);
+    let main_alias = impl_.quote("t_");
+    let quoted_alias = impl_.quote(alias);
     // ---- 根据 use_related_fk 决定 JOIN 的关联方向 ----
     let (on_left, on_right) = if field.use_related_fk {
         let fk = target
@@ -1127,14 +1190,23 @@ fn aggregation_join(
             .find(|f| f.ty == FieldType::AssociationId && f.by_model == Some(owner.key))
             .map(|f| f.column)
             .unwrap_or_else(|| field.column);
-        (format!("\"t_\".\"{}\"", owner.id_column()), format!("\"{}\".\"{}\"", alias, fk))
+        (
+            format!("{}.{}", main_alias, impl_.quote(owner.id_column())),
+            format!("{}.{}", quoted_alias, impl_.quote(fk)),
+        )
     } else {
         (
-            format!("\"t_\".\"{}\"", field.column),
-            format!("\"{}\".\"{}\"", alias, target.id_column()),
+            format!("{}.{}", main_alias, impl_.quote(field.column)),
+            format!("{}.{}", quoted_alias, impl_.quote(target.id_column())),
         )
     };
-    let join = format!("LEFT JOIN \"{}\" AS \"{}\" ON {} = {}", target.table, alias, on_left, on_right);
+    let join = format!(
+        "LEFT JOIN {} AS {} ON {} = {}",
+        impl_.quote(target.table),
+        quoted_alias,
+        on_left,
+        on_right
+    );
     // ---- 按聚合函数生成右值表达式 ----
     let arg = match field.function {
         Some(SqlFunction::Count) => format!("COUNT({})", on_right),

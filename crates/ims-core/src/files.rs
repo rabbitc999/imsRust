@@ -6,11 +6,13 @@ use crate::crud::CrudService;
 use crate::registry::ModelRegistry;
 use ims_common::util::{format_datetime, new_id, now};
 use ims_common::ApiError;
+use ims_db::dialect_manager::dialect_impl;
 use ims_db::query::{Query, SqlStatement};
 use ims_db::session::Db;
+use ims_db::sql;
 use ims_db::value::SqlValue;
 use ims_security::LoginUser;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
 /// 文件大小上限：10MB。
@@ -381,8 +383,25 @@ impl FileService {
         let meta = self.registry.require_internal("sysFile")?;
         let data_col = meta.field("data").ok_or_else(|| ApiError::internal("文件数据字段缺失"))?.column;
         let id_col = meta.id_column();
+        let dialect = self.db.dialect();
+        let impl_ = dialect_impl(dialect);
+        let where_clause = format!(
+            "{} = {}",
+            impl_.quote(id_col),
+            impl_.placeholder(1)
+        );
+        let sql = sql::render(
+            dialect,
+            "select_rows",
+            &json!({
+                "columns": impl_.quote(data_col),
+                "from": impl_.quote(meta.table),
+                "joins": Vec::<String>::new(),
+                "where": where_clause,
+            }),
+        )?;
         let stmt = SqlStatement {
-            sql: format!("SELECT \"{}\" FROM \"{}\" WHERE \"{}\" = $1", data_col, meta.table, id_col),
+            sql,
             params: vec![SqlValue::Str(id.to_string())],
         };
         for row in self.db.query(&stmt).await? {

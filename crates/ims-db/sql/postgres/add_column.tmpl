@@ -1,0 +1,2 @@
+{# 补充缺失列，不修改既有列类型 #}
+ALTER TABLE {{ table }} ADD COLUMN IF NOT EXISTS {{ column }} {{ column_type }}

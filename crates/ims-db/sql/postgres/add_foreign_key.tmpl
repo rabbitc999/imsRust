@@ -1,0 +1,2 @@
+{# 为已有表补充外键约束 #}
+ALTER TABLE {{ table }} ADD CONSTRAINT {{ name }} FOREIGN KEY ({{ column }}) REFERENCES {{ ref_table }} ({{ ref_column }}){{ suffix }}

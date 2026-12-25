@@ -57,7 +57,7 @@ impl Harness {
             .ok()?,
         );
         // ---- 用户侧基础数据写入 ----
-        let p = db.pool();
+        let p = db.pg_pool()?;
         sqlx::query("INSERT INTO sys_portal (setting_id, code, name, description, enabled, sort_no) VALUES ($1,$2,$3,$4,$5,$6)")
             .bind("p1").bind("student").bind("学生端").bind("学生入口").bind(true).bind(1)
             .execute(p).await.ok()?;

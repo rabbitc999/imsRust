@@ -1,0 +1,2 @@
+{# 探测表是否存在于当前数据库 #}
+SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = {{ p1 }}

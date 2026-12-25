@@ -271,6 +271,24 @@ fn validate_accepts_sqlite_dialect_with_matching_url() {
     assert!(matches!(config.validate(), Err(ConfigError::Invalid(_))));
 }
 
+/// 验证 MySQL 事务模式默认值、合法取值与非法取值拦截。
+#[test]
+fn mysql_tx_mode_defaults_and_validates() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut config = AppConfig::default();
+    assert_eq!(config.database.mysql_tx_mode, "strict");
+    assert_eq!(config.database.mysql_index_key_limit, 3072);
+    assert!(config.validate().is_ok());
+    config.database.mysql_tx_mode = "AUTOCOMMIT_FIRST".into();
+    config.database.mysql_index_key_limit = 1536;
+    assert!(config.validate().is_ok());
+    config.database.mysql_tx_mode = "rollback_only".into();
+    assert!(matches!(config.validate(), Err(ConfigError::Invalid(_))));
+    config.database.mysql_tx_mode = "strict".into();
+    config.database.mysql_index_key_limit = 4096;
+    assert!(matches!(config.validate(), Err(ConfigError::Invalid(_))));
+}
+
 /// 验证多语言默认值、环境变量覆盖与非法目录名拦截。
 #[test]
 fn i18n_config_defaults_and_env_overrides() {

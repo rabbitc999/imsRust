@@ -6,12 +6,14 @@
 use crate::registry::ModelRegistry;
 use ims_common::util::{format_datetime, new_id, now};
 use ims_common::ApiError;
-use ims_db::query::Query;
+use ims_db::dialect_manager::{dialect_impl, Dialect};
+use ims_db::query::{Query, SqlStatement};
 use ims_db::schema::sync_schema;
 use ims_db::session::Db;
+use ims_db::sql;
 use ims_db::value::SqlValue;
 use ims_security::{DataScope, PasswordHasher};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use tracing::info;
 
 /// 启动初始化器。
@@ -79,6 +81,9 @@ impl DataInitializer {
     }
 
     /// 按已知业务规则补齐唯一索引与外键，已存在则跳过。
+    ///
+    /// MySQL 采用专属兼容策略：不创建外键与级联删除，仅补齐单列唯一索引；关联完整性
+    /// 由应用层校验与模型钩子承担，详见 `ims_db::policy`。SQLite 同样不支持后补外键。
     async fn synchronize_constraints(&self) -> Result<(), ApiError> {
         // ---- 按固定规则清单补齐唯一索引与外键 ----
         let rules: &[(&str, &str, &str, Option<&str>, bool)] = &[
@@ -95,15 +100,35 @@ impl DataInitializer {
             ("fk_ims_attachment_ticket", "recordAttachment", "ticketId", Some("ticket"), true),
             ("fk_ims_attachment_asset", "recordAttachment", "assetId", Some("asset"), true),
         ];
-            // ---- 逐条探测约束是否已存在 ----
+        // ---- 逐条探测约束是否已存在 ----
+        let dialect = self.db.dialect();
+        let impl_ = dialect_impl(dialect);
         for (name, owner_key, field_name, target_key, cascade) in rules {
             let Some(owner) = self.registry.get(owner_key) else { continue };
             let Some(field) = owner.field(field_name) else { continue };
+            // MySQL 遵循无外键兼容策略；SQLite 不支持给已有表后补外键约束。
+            // 两者的单列唯一索引仍在下方按索引规则创建，联合索引也按实例键长预算受控。
+            if target_key.is_some() && matches!(dialect, Dialect::Sqlite | Dialect::MySql) {
+                continue;
+            }
             // 先探测约束或同名唯一索引是否已存在，避免重启时重复执行 DDL 产生错误日志。
-            let probe = ims_db::query::SqlStatement {
-                sql: "SELECT 1 FROM pg_constraint WHERE conname = $1 UNION ALL SELECT 1 FROM pg_class WHERE relname = $1 AND relkind = 'i'"
-                    .to_string(),
-                params: vec![ims_db::value::SqlValue::Str((*name).to_string())],
+            let probe_sql = sql::render(
+                dialect,
+                "constraint_exists",
+                &json!({
+                    "p1": impl_.placeholder(1),
+                    "p2": impl_.placeholder(2),
+                }),
+            )?;
+            let probe_name = (*name).to_string();
+            let probe_params = if dialect == Dialect::MySql {
+                vec![SqlValue::Str(probe_name.clone()), SqlValue::Str(probe_name)]
+            } else {
+                vec![SqlValue::Str(probe_name)]
+            };
+            let probe = SqlStatement {
+                sql: probe_sql,
+                params: probe_params,
             };
             if !self.db.query(&probe).await?.is_empty() {
                 continue;
@@ -112,18 +137,42 @@ impl DataInitializer {
             let ddl = if let Some(target_key) = target_key {
                 let Some(target) = self.registry.get(target_key) else { continue };
                 let suffix = if *cascade { " ON DELETE CASCADE" } else { "" };
-                format!(
-                    "ALTER TABLE \"{}\" ADD CONSTRAINT \"{}\" FOREIGN KEY (\"{}\") REFERENCES \"{}\" (\"{}\"){}",
-                    owner.table, name, field.column, target.table, target.id_column(), suffix
-                )
+                sql::render(
+                    dialect,
+                    "add_foreign_key",
+                    &json!({
+                        "table": impl_.quote(owner.table),
+                        "name": impl_.quote(name),
+                        "column": impl_.quote(field.column),
+                        "ref_table": impl_.quote(target.table),
+                        "ref_column": impl_.quote(target.id_column()),
+                        "suffix": suffix,
+                    }),
+                )?
             } else {
-                format!(
-                    "CREATE UNIQUE INDEX \"{}\" ON \"{}\" (\"{}\")",
-                    name, owner.table, field.column
-                )
+                // ---- MySQL 按 utf8mb4 与隐式主键核算索引键长，超限时在渲染出口拦截 ----
+                let key_bytes = if dialect == Dialect::MySql {
+                    let column = ims_db::policy::mysql_column_key_bytes(field);
+                    let pk = ims_db::policy::mysql_column_key_bytes(owner.id_field());
+                    Some(ims_db::policy::mysql_index_bytes(&[column], pk))
+                } else {
+                    None
+                };
+                sql::render(
+                    dialect,
+                    "create_unique_index",
+                    &json!({
+                        "name": impl_.quote(name),
+                        "table": impl_.quote(owner.table),
+                        "column": impl_.quote(field.column),
+                        "index_key_bytes": key_bytes,
+                    }),
+                )?
             };
-            // 约束已存在时跳过，不改动历史数据
-            let _ = self.db.execute(&ims_db::query::SqlStatement { sql: ddl, params: vec![] }).await;
+            // 约束已存在时跳过，执行失败仅记录内部日志不阻断启动
+            if let Err(err) = self.db.execute(&SqlStatement { sql: ddl, params: vec![] }).await {
+                tracing::warn!(constraint = name, error = %err, "约束补齐未成功");
+            }
 
         }
         Ok(())
@@ -140,15 +189,20 @@ impl DataInitializer {
             {
                 continue;
             }
-            let stmt = ims_db::query::SqlStatement {
-                sql: format!("DELETE FROM \"{}\"", meta.table),
-                params: vec![],
-            };
+            let dialect = self.db.dialect();
+            let impl_ = dialect_impl(dialect);
+            let sql = sql::render(
+                dialect,
+                "delete_rows",
+                &json!({"target": impl_.quote(meta.table)}),
+            )?;
+            let stmt = SqlStatement { sql, params: vec![] };
             total += self.db.execute_on(&mut tx, &stmt).await? as i64;
         }
         // ---- 删除除当前操作者外的其他用户 ----
         let mut q = Query::of(self.registry.require_internal("user")?);
         q.where_value("id", ims_common::OperatorType::Ne, SqlValue::Str(operator_id.to_string()));
+        q.set_dialect(self.db.dialect());
         let stmt = q.build_delete();
         total += self.db.execute_on(&mut tx, &stmt).await? as i64;
         // ---- 重建权限、角色与当前操作者的超级管理员授权 ----

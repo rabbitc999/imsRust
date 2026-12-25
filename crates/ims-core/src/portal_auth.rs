@@ -9,9 +9,10 @@ use crate::registry::ModelRegistry;
 use ims_common::meta::ModelMeta;
 use ims_common::util::{format_datetime, now};
 use ims_common::ApiError;
-use ims_db::dialect::PostgresDialect;
+use ims_db::dialect_manager::{dialect_impl, Dialect};
 use ims_db::query::{Query, SqlStatement};
 use ims_db::session::{Db, Tx};
+use ims_db::sql;
 use ims_db::value::SqlValue;
 use ims_security::{LoginUser, PasswordHasher, PortalUser, TokenService};
 use rand::rngs::OsRng;
@@ -703,29 +704,50 @@ impl PortalAuthService {
     ) -> Result<Value, ApiError> {
         // ---- 入口与关键字条件组装（参数绑定与 LIKE 转义） ----
         let meta = self.account_meta()?;
+        let dialect = self.db.dialect();
+        let impl_ = dialect_impl(dialect);
         let mut params: Vec<SqlValue> = Vec::new();
         let mut wheres: Vec<String> = Vec::new();
         if let Some(portal) = portal.filter(|s| !s.trim().is_empty()) {
             let portal = valid_portal(portal)?;
-            wheres.push(format!("{} = ${}", quoted_column(meta, "portalId")?, push_param(&mut params, SqlValue::Str(self.portal_id(portal).await?))));
+            let portal_id = self.portal_id(portal).await?;
+            let placeholder = push_sql_param(&mut params, SqlValue::Str(portal_id), impl_);
+            wheres.push(format!(
+                "{} = {}",
+                quoted_column(dialect, meta, "portalId")?,
+                placeholder
+            ));
         }
         if let Some(kw) = keyword.map(str::trim).filter(|s| !s.is_empty()) {
             if kw.chars().count() > 64 {
                 return Err(ApiError::bad_request("搜索内容过长"));
             }
             let pattern = format!("%{}%", escape_like(kw));
-            let p = push_param(&mut params, SqlValue::Str(pattern));
-            wheres.push(format!(
-                "({} ILIKE ${} OR {} ILIKE ${} OR {} ILIKE ${})",
-                quoted_column(meta, "account")?, p, quoted_column(meta, "name")?, p, quoted_column(meta, "email")?, p
-            ));
+            let mut ors = Vec::new();
+            // 模糊匹配统一忽略大小写，并按当前方言追加 LIKE 转义字符子句。
+            for field in ["account", "name", "email"] {
+                let placeholder = push_sql_param(&mut params, SqlValue::Str(pattern.clone()), impl_);
+                ors.push(format!(
+                    "LOWER({}) LIKE LOWER({}){}",
+                    quoted_column(dialect, meta, field)?,
+                    placeholder,
+                    sql::like_escape_clause(dialect)
+                ));
+            }
+            wheres.push(format!("({})", ors.join(" OR ")));
         }
-        let where_sql = if wheres.is_empty() { String::new() } else { format!(" WHERE {}", wheres.join(" AND ")) };
+        let where_sql = wheres.join(" AND ");
         // ---- 总数统计与排序白名单 ----
-        let count_stmt = SqlStatement {
-            sql: format!("SELECT COUNT(*) FROM {}{}", PostgresDialect::quote(meta.table), where_sql),
-            params: params.clone(),
-        };
+        let count_sql = sql::render(
+            dialect,
+            "count_rows",
+            &json!({
+                "from": impl_.quote(meta.table),
+                "joins": Vec::<String>::new(),
+                "where": where_sql,
+            }),
+        )?;
+        let count_stmt = SqlStatement { sql: count_sql, params: params.clone() };
         let total = self.db.query(&count_stmt).await?.first().and_then(|r| r.first())
             .and_then(|v| match v { SqlValue::Long(n) => Some(*n), SqlValue::Int(n) => Some(i64::from(*n)), _ => None })
             .unwrap_or(0);
@@ -739,19 +761,24 @@ impl PortalAuthService {
             _ => "createdAt",
         };
         let direction = if order.map(str::to_ascii_lowercase).as_deref() == Some("asc") { "ASC" } else { "DESC" };
-        let columns: Vec<String> = ADMIN_USER_FIELDS.iter().map(|f| quoted_column(meta, f))
+        let columns: Vec<String> = ADMIN_USER_FIELDS.iter().map(|f| quoted_column(dialect, meta, f))
             .collect::<Result<Vec<_>, _>>()?;
-        let limit_p = push_param(&mut params, SqlValue::Long(size));
-        let offset_p = push_param(&mut params, SqlValue::Long((page - 1).saturating_mul(size)));
-        let stmt = SqlStatement {
-            // ---- 按白名单列查询并组装分页结果 ----
-            sql: format!(
-                "SELECT {} FROM {}{} ORDER BY {} {} LIMIT ${} OFFSET ${}",
-                columns.join(", "), PostgresDialect::quote(meta.table), where_sql,
-                quoted_column(meta, sort_field)?, direction, limit_p, offset_p
-            ),
-            params,
-        };
+        let limit_p = push_sql_param(&mut params, SqlValue::Long(size), impl_);
+        let offset_p = push_sql_param(&mut params, SqlValue::Long((page - 1).saturating_mul(size)), impl_);
+        // ---- 按白名单列查询并组装分页结果 ----
+        let sql = sql::render(
+            dialect,
+            "select_rows",
+            &json!({
+                "columns": columns.join(", "),
+                "from": impl_.quote(meta.table),
+                "joins": Vec::<String>::new(),
+                "where": where_sql,
+                "order_by": format!("{} {}", quoted_column(dialect, meta, sort_field)?, direction),
+                "page": format!("LIMIT {} OFFSET {}", limit_p, offset_p),
+            }),
+        )?;
+        let stmt = SqlStatement { sql, params };
         let rows = self.db.query(&stmt).await?
             .iter()
             .map(|values| zip_admin_row(meta, values))
@@ -763,10 +790,22 @@ impl PortalAuthService {
     /// 管理端查看用户侧账号详情，输出字段走白名单。
     pub async fn admin_get_user(&self, id: &str) -> Result<Value, ApiError> {
         let meta = self.account_meta()?;
-        let columns: Vec<String> = ADMIN_USER_FIELDS.iter().map(|f| quoted_column(meta, f))
+        let dialect = self.db.dialect();
+        let impl_ = dialect_impl(dialect);
+        let columns: Vec<String> = ADMIN_USER_FIELDS.iter().map(|f| quoted_column(dialect, meta, f))
             .collect::<Result<Vec<_>, _>>()?;
+        let sql = sql::render(
+            dialect,
+            "select_rows",
+            &json!({
+                "columns": columns.join(", "),
+                "from": impl_.quote(meta.table),
+                "joins": Vec::<String>::new(),
+                "where": format!("{} = {}", quoted_column(dialect, meta, "id")?, impl_.placeholder(1)),
+            }),
+        )?;
         let stmt = SqlStatement {
-            sql: format!("SELECT {} FROM {} WHERE {} = $1", columns.join(", "), PostgresDialect::quote(meta.table), quoted_column(meta, "id")?),
+            sql,
             params: vec![SqlValue::Str(id.to_string())],
         };
         self.db.query(&stmt).await?.first()
@@ -1177,15 +1216,29 @@ impl PortalAuthService {
     /// 构造按键前缀顺序读取所有分片的查询语句。
     fn kv_select_stmt(&self, key: &str) -> Result<SqlStatement, ApiError> {
         let meta = self.setting_meta()?;
+        let dialect = self.db.dialect();
+        let impl_ = dialect_impl(dialect);
+        let sql = sql::render(
+            dialect,
+            "select_rows",
+            &json!({
+                "columns": format!(
+                    "{}, {}",
+                    quoted_column(dialect, meta, "settingKey")?,
+                    quoted_column(dialect, meta, "settingValue")?
+                ),
+                "from": impl_.quote(meta.table),
+                "joins": Vec::<String>::new(),
+                "where": format!(
+                    "{} LIKE {}",
+                    quoted_column(dialect, meta, "settingKey")?,
+                    impl_.placeholder(1)
+                ),
+                "order_by": quoted_column(dialect, meta, "settingKey")?,
+            }),
+        )?;
         Ok(SqlStatement {
-            sql: format!(
-                "SELECT {}, {} FROM {} WHERE {} LIKE $1 ORDER BY {}",
-                quoted_column(meta, "settingKey")?,
-                quoted_column(meta, "settingValue")?,
-                PostgresDialect::quote(meta.table),
-                quoted_column(meta, "settingKey")?,
-                quoted_column(meta, "settingKey")?
-            ),
+            sql,
             params: vec![SqlValue::Str(Self::kv_like(key))],
         })
     }
@@ -1193,12 +1246,22 @@ impl PortalAuthService {
     /// 构造按键前缀删除所有分片的语句。
     fn kv_delete_stmt(&self, key: &str) -> Result<SqlStatement, ApiError> {
         let meta = self.setting_meta()?;
+        let dialect = self.db.dialect();
+        let impl_ = dialect_impl(dialect);
+        let sql = sql::render(
+            dialect,
+            "delete_rows",
+            &json!({
+                "target": impl_.quote(meta.table),
+                "where": format!(
+                    "{} LIKE {}",
+                    quoted_column(dialect, meta, "settingKey")?,
+                    impl_.placeholder(1)
+                ),
+            }),
+        )?;
         Ok(SqlStatement {
-            sql: format!(
-                "DELETE FROM {} WHERE {} LIKE $1",
-                PostgresDialect::quote(meta.table),
-                quoted_column(meta, "settingKey")?
-            ),
+            sql,
             params: vec![SqlValue::Str(Self::kv_like(key))],
         })
     }
@@ -1239,7 +1302,7 @@ impl PortalAuthService {
 
     /// 在同一事务内读取并删除全部分片，用于一次性凭证消费。
     async fn kv_delete(&self, tx: &mut Tx<'_>, key: &str) -> Result<Option<String>, ApiError> {
-        let chunks = Self::kv_decode(Db::query_on(&mut **tx, &self.kv_select_stmt(key)?).await?);
+        let chunks = Self::kv_decode(Db::query_tx(tx, &self.kv_select_stmt(key)?).await?);
         self.db.execute_on(tx, &self.kv_delete_stmt(key)?).await?;
         if chunks.is_empty() {
             return Ok(None);
@@ -1445,18 +1508,22 @@ fn constant_time_eq(left: &str, right: &str) -> bool {
     diff == 0
 }
 
-/// 从元数据解析字段名对应的物理列并加引号，避免拼接未经校验的列名。
-fn quoted_column(meta: &ModelMeta, field: &str) -> Result<String, ApiError> {
+/// 从元数据解析字段名对应的物理列并按当前方言加引号，避免拼接未经校验的列名。
+fn quoted_column(dialect: Dialect, meta: &ModelMeta, field: &str) -> Result<String, ApiError> {
     let column = meta.field(field)
         .ok_or_else(|| ApiError::internal(format!("账号字段元数据缺失：{}", field)))?
         .column;
-    Ok(PostgresDialect::quote(column))
+    Ok(dialect_impl(dialect).quote(column))
 }
 
-/// 追加 SQL 值参数并返回其 1 基占位符序号。
-fn push_param(params: &mut Vec<SqlValue>, value: SqlValue) -> usize {
+/// 追加 SQL 值参数并返回当前方言对应的绑定占位符。
+fn push_sql_param(
+    params: &mut Vec<SqlValue>,
+    value: SqlValue,
+    impl_: &'static dyn ims_db::SqlDialect,
+) -> String {
     params.push(value);
-    params.len()
+    impl_.placeholder(params.len())
 }
 
 /// 转义 LIKE 模式中的反斜杠、% 与 _，防止关键字搜索被通配符注入。

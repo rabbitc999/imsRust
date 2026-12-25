@@ -2,11 +2,13 @@
 
 use crate::registry::ModelRegistry;
 use ims_common::ApiError;
+use ims_db::dialect_manager::dialect_impl;
 use ims_db::query::{Query, SqlStatement};
 use ims_db::session::Db;
+use ims_db::sql;
 use ims_db::value::SqlValue;
 use ims_security::{DataScope, LoginUser};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 /// 角色权限服务。
 pub struct RoleService {
@@ -105,8 +107,16 @@ impl RoleService {
         for (key, column) in [("rolePermission", "roleId"), ("userRole", "roleId")] {
             let link = self.registry.require_internal(key)?;
             let col = link.field(column).ok_or_else(|| ApiError::internal("关联字段缺失"))?.column;
+            let dialect = self.db.dialect();
+            let impl_ = dialect_impl(dialect);
+            let where_clause = format!("{} = {}", impl_.quote(col), impl_.placeholder(1));
+            let sql = sql::render(
+                dialect,
+                "delete_rows",
+                &json!({"target": impl_.quote(link.table), "where": where_clause}),
+            )?;
             let stmt = SqlStatement {
-                sql: format!("DELETE FROM \"{}\" WHERE \"{}\" = $1", link.table, col),
+                sql,
                 params: vec![SqlValue::Str(id.to_string())],
             };
             self.db.execute_on(&mut tx, &stmt).await?;
@@ -174,8 +184,16 @@ impl RoleService {
         // ---- 先删旧授权，再按存在的权限逐条插入 ----
         let mut tx = self.db.begin().await?;
         let col = link_meta.field("roleId").ok_or_else(|| ApiError::internal("角色关联字段缺失"))?.column;
+        let dialect = self.db.dialect();
+        let impl_ = dialect_impl(dialect);
+        let where_clause = format!("{} = {}", impl_.quote(col), impl_.placeholder(1));
+        let sql = sql::render(
+            dialect,
+            "delete_rows",
+            &json!({"target": impl_.quote(link_meta.table), "where": where_clause}),
+        )?;
         let stmt = SqlStatement {
-            sql: format!("DELETE FROM \"{}\" WHERE \"{}\" = $1", link_meta.table, col),
+            sql,
             params: vec![SqlValue::Str(role_id.to_string())],
         };
         self.db.execute_on(&mut tx, &stmt).await?;

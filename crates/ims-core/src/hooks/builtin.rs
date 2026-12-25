@@ -6,10 +6,12 @@ use crate::hooks::{HookContext, ModelHook};
 use async_trait::async_trait;
 use ims_common::util::format_datetime;
 use ims_common::ApiError;
+use ims_db::dialect_manager::dialect_impl;
 use ims_db::query::{Query, SqlStatement};
+use ims_db::sql;
 use ims_db::value::SqlValue;
 use ims_security::PasswordHasher;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -260,8 +262,20 @@ async fn sync_roles(ctx: &mut HookContext<'_, '_>, raw: Option<&Value>) -> Resul
     let Some(role_meta) = ctx.registry.get("role") else { return Ok(()) };
     // ---- 按主键删除旧关联 ----
     let delete_col = link_meta.field("userId").ok_or_else(|| ApiError::internal("用户角色关联字段缺失"))?.column;
+    let dialect = ctx.tx.dialect();
+    let impl_ = dialect_impl(dialect);
+    let where_clause = format!(
+        "{} = {}",
+        impl_.quote(delete_col),
+        impl_.placeholder(1)
+    );
+    let sql = sql::render(
+        dialect,
+        "delete_rows",
+        &json!({"target": impl_.quote(link_meta.table), "where": where_clause}),
+    )?;
     let stmt = SqlStatement {
-        sql: format!("DELETE FROM \"{}\" WHERE \"{}\" = $1", link_meta.table, delete_col),
+        sql,
         params: vec![SqlValue::Str(uid.clone())],
     };
     ctx.db.execute_on(ctx.tx, &stmt).await?;

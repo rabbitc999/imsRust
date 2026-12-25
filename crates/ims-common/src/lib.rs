@@ -7,6 +7,8 @@
 pub mod error;
 /// 模型元数据、权限等级与查询语义定义。
 pub mod meta;
+/// 轻量文本模板引擎，供提示词与数据访问语句共用。
+pub mod template;
 /// 主键、时间格式与脱敏等通用工具。
 pub mod util;
 

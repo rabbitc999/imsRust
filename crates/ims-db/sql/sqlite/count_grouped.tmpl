@@ -1,0 +1,2 @@
+{# 分组计数语句：对分组查询套一层子查询统计分组数 #}
+SELECT COUNT(*) FROM (SELECT {{ id_expr }} FROM {{ from }}{% for join in joins %} {{ join }}{% endfor %}{% if where %} WHERE {{ where }}{% endif %}{% if group_by %} GROUP BY {{ group_by }}{% endif %}) AS {{ count_alias }}

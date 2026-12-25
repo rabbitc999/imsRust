@@ -222,6 +222,7 @@ impl ChannelHub {
             vec![SqlValue::Str(STATUS_SENT.to_string()), SqlValue::Str(STATUS_FAILED.to_string())],
         );
         query.where_value("created_at", OperatorType::Lt, SqlValue::DateTime(cutoff));
+        query.set_dialect(self.services.db.dialect());
         let stmt = query.build_delete();
         self.services
             .db

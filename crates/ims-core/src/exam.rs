@@ -1288,6 +1288,7 @@ impl ExamService {
         let mut del_session = Query::of(self.meta("disExamSession")?);
         del_session.where_eq("paperId", SqlValue::Str(paper_id.clone()));
         del_session.where_eq("studentId", SqlValue::Str(user.profile_id.clone()));
+        del_session.set_dialect(self.db.dialect());
         self.db.execute_on(&mut tx, &del_session.build_delete()).await?;
         self.audit
             .record_tx(&mut tx, Some(&audit_user(user)), "提交试卷", "考试试卷", Some(&attempt_id),
@@ -1532,14 +1533,17 @@ impl ExamService {
         if !qids.is_empty() {
             let mut del_opts = Query::of(opt_meta);
             del_opts.in_values("questionId", qids.into_iter().map(SqlValue::Str).collect());
+            del_opts.set_dialect(self.db.dialect());
             self.db.execute_on(&mut tx, &del_opts.build_delete()).await?;
         }
         let q_meta = self.meta("disExamQuestion")?;
         let mut del_q = Query::of(q_meta);
         del_q.where_eq("paperId", SqlValue::Str(id.to_string()));
+        del_q.set_dialect(self.db.dialect());
         self.db.execute_on(&mut tx, &del_q.build_delete()).await?;
         let mut del_shares = Query::of(self.meta("disExamShare")?);
         del_shares.where_eq("paperId", SqlValue::Str(id.to_string()));
+        del_shares.set_dialect(self.db.dialect());
         self.db.execute_on(&mut tx, &del_shares.build_delete()).await?;
         self.db.delete_by_id(&mut tx, self.meta("disExamPaper")?, id).await?;
         // ---- 按管理端或教师端写入审计并提交事务 ----
@@ -1644,6 +1648,7 @@ impl ExamService {
             self.db.update(&mut tx, q_meta, &id, &row).await?;
             let mut del = Query::of(o_meta);
             del.where_eq("questionId", SqlValue::Str(id.clone()));
+            del.set_dialect(self.db.dialect());
             self.db.execute_on(&mut tx, &del.build_delete()).await?;
             id.clone()
         };
@@ -1695,6 +1700,7 @@ impl ExamService {
         let mut tx = self.db.begin().await?;
         let mut del_opts = Query::of(self.meta("disExamOption")?);
         del_opts.where_eq("questionId", SqlValue::Str(id.to_string()));
+        del_opts.set_dialect(self.db.dialect());
         self.db.execute_on(&mut tx, &del_opts.build_delete()).await?;
         self.db.delete_by_id(&mut tx, q_meta, id).await?;
         self.recompute_paper_total_on(&mut tx, &paper_id).await?;

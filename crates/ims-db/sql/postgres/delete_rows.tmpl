@@ -1,0 +1,2 @@
+{# 通用删除语句：target 为已转义的表或带别名的表片段 #}
+DELETE FROM {{ target }}{% if where %} WHERE {{ where }}{% endif %}

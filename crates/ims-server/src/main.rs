@@ -9,6 +9,7 @@ use ims_bot::BotGateway;
 use ims_config::AppConfig;
 use ims_core::AppServices;
 use ims_db::dialect_manager::{Dialect, DialectManager};
+use ims_db::policy::MySqlTxMode;
 use ims_db::session::Db;
 use ims_i18n::StringCatalog;
 use ims_infra::{build_bus, build_cache, MemoryCache};
@@ -103,7 +104,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _cleanup_task = logging::spawn_cleanup(config.logging.clone());
     info!("[ims] 日志系统已启用，输出文件：{}", config.logging.file);
 
-    // ---- 段落：校验数据库方言与连接地址，当前仅开放 Postgres 执行通道 ----
+    // ---- 段落：校验数据库方言与连接地址，三种方言均由对应执行通道承载 ----
     let dialect = match config.database.dialect.trim().to_ascii_lowercase().as_str() {
         "postgres" => Dialect::Postgres,
         "mysql" => Dialect::MySql,
@@ -116,15 +117,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let dialect_manager = DialectManager::new(dialect);
     if let Err(message) = dialect_manager.validate_url(&config.database.url) {
-        tracing::error!("[ims] {}", message);
-        return Err(message.into());
-    }
-    if dialect != Dialect::Postgres {
-        let label = if dialect == Dialect::Sqlite { "SQLite" } else { "MySQL" };
-        let message = format!(
-            "已启用 {} 语句构建能力，但 {} 执行通道尚未开放；请将配置文件中的数据库类型设为 postgres 并使用对应连接地址",
-            label, label
-        );
         tracing::error!("[ims] {}", message);
         return Err(message.into());
     }
@@ -193,7 +185,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // ---- 段落：连接数据库并初始化核心服务（表结构同步、种子数据、审计等） ----
-    let db = match Db::connect(&database_url).await {
+    let mysql_tx_mode = MySqlTxMode::parse(&config.database.mysql_tx_mode);
+    ims_db::policy::set_mysql_index_key_limit(config.database.mysql_index_key_limit);
+    let db = match Db::connect_with(dialect, &database_url)
+        .await
+        .map(|db| db.with_mysql_tx_mode(mysql_tx_mode))
+    {
         Ok(db) => db,
         Err(_) => {
             let hint = "数据库连接失败，请检查 config.toml 中的连接地址、账号与密码，或确认数据库服务已启动";

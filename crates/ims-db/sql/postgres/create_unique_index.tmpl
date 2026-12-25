@@ -1,0 +1,2 @@
+{# 创建唯一索引，名称与列名均来自元数据与白名单 #}
+CREATE UNIQUE INDEX IF NOT EXISTS {{ name }} ON {{ table }} ({{ column }})

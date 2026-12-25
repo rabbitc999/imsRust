@@ -24,8 +24,9 @@ use ims_ai::AiEngine;
 use ims_common::meta::Model;
 use ims_common::ApiError;
 use ims_core::{AppServices, ScheduledTask, Scheduler};
-use ims_db::dialect::PostgresDialect;
+use ims_db::dialect_manager::{dialect_impl, Dialect};
 use ims_db::query::SqlStatement;
+use ims_db::sql;
 use ims_security::LoginUser;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -66,15 +67,21 @@ impl BotGateway {
         let payload_field = BotOutbox::meta()
             .field("payload")
             .ok_or_else(|| ApiError::internal("出站消息配置有误"))?;
-        let widen = SqlStatement {
-            sql: format!(
-                "ALTER TABLE {} ALTER COLUMN {} TYPE TEXT",
-                PostgresDialect::quote(BotOutbox::meta().table),
-                PostgresDialect::quote(payload_field.column)
-            ),
-            params: Vec::new(),
-        };
-        services.db.execute(&widen).await?;
+        let dialect = services.db.dialect();
+        // SQLite 文本列无长度限制，无需执行加宽语句。
+        if dialect != Dialect::Sqlite {
+            let impl_ = dialect_impl(dialect);
+            let sql = sql::render(
+                dialect,
+                "widen_text",
+                &json!({
+                    "table": impl_.quote(BotOutbox::meta().table),
+                    "column": impl_.quote(payload_field.column),
+                }),
+            )?;
+            let widen = SqlStatement { sql, params: Vec::new() };
+            services.db.execute(&widen).await?;
+        }
 
         let secret = std::env::var("IMS_BOT_SECRET")
             .ok()
