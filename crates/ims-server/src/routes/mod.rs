@@ -3,26 +3,47 @@
 //! 接口路径与请求响应的形状与现网保持一致；`/api` 未匹配路径统一返回业务错误体，
 //! 其余未匹配路径回落到单页应用入口，保证前端路由刷新不报 404。
 
+/// 管理端智能助手接口：对话、流式输出、会话与模型配置。
 pub mod ai;
+/// 管理端认证接口：登录、当前用户、改密、注销与健康检查。
 pub mod auth;
+/// 机器人通道与外部客户端接口。
 pub mod bot;
+/// 毕业论文全过程管理接口，三端各自校验身份与归属。
 pub mod dissertation;
+/// 试卷答题接口：管理端配置统计、教师出题评分与学生在线答题。
 pub mod exam;
+/// 文件、头像与业务记录附件接口。
 pub mod files;
+/// 运行支撑状态查询与异步事件发布。
 pub mod infra;
+/// 管理端服务器运行日志查询，仅超级管理员可访问。
 pub mod logs;
+/// 元数据接口：菜单、模型 schema、品牌与语言包文案。
 pub mod meta;
+/// 通用模型接口：分页查询、增删改、批量删除与导入导出。
 pub mod models;
+/// 支付接口：学生下单查单、模拟收银台、实际回调与管理端配置。
 pub mod payment;
+/// 用户侧智能助手接口，与管理端会话及工具集隔离。
 pub mod portal_ai;
+/// 用户侧与管理端账号认证及用户管理接口。
 pub mod portal_auth;
+/// 用户侧分类文件接口：学生毕业论文与教师简历。
 pub mod portal_files;
+/// 角色与权限矩阵接口。
 pub mod roles;
+/// 教师端学生成绩导出与打印数据接口。
 pub mod score_export;
+/// 系统图像设置接口。
 pub mod settings;
+/// 工作台统计与工单报表导出接口。
 pub mod stats;
+/// 指导教师调查问卷接口：配置、统计与打分。
 pub mod survey;
+/// 超级管理员运维接口：日志策略与数据清空确认。
 pub mod system;
+/// 用户级界面配置接口。
 pub mod views;
 
 use crate::error::ApiResult;
@@ -677,7 +698,9 @@ async fn shadow_diff(
     if !shadow {
         return next.run(request).await;
     }
+    // ---- 参数与范围：缓冲上限 1 MB，仅接管非流式、非文件传输的管理端读写请求 ----
     let body_limit = 1024 * 1024;
+    // ---- 写请求：先缓冲请求体再转发，响应返回后携带请求与响应体发起后台比对 ----
     if method == Method::POST {
         let (parts, body) = request.into_parts();
         let bytes = to_bytes(body, body_limit).await.unwrap_or_default();
@@ -690,6 +713,7 @@ async fn shadow_diff(
         spawn_compare(state.clone(), &method, &path, &value, &rvalue);
         return Response::from_parts(parts, Body::from(rbytes));
     }
+    // ---- 读请求：转发并缓冲响应体，用查询串组装请求侧数据异步比对 ----
     let response = next.run(request).await;
     let (parts, rbody) = response.into_parts();
     let rbytes = to_bytes(rbody, body_limit).await.unwrap_or_default();

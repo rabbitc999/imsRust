@@ -43,6 +43,7 @@ impl SqlValue {
         if raw.is_null() {
             return Ok(Self::Null);
         }
+        // ---- 空值与文本归一 ----
         // 字符串先取 trim 后的文本；空文本按空值处理。
         let text = match raw {
             Value::String(s) => Some(s.trim().to_string()),
@@ -54,6 +55,7 @@ impl SqlValue {
             return Ok(Self::Null);
         }
         let source = text.as_deref().unwrap_or("");
+        // ---- 按字段承载类型转换并校验范围 ----
         match rust {
             RustType::Str | RustType::Enum => Ok(Self::Str(source.to_string())),
             RustType::Int => {
@@ -72,6 +74,7 @@ impl SqlValue {
             RustType::Date => Ok(Self::Date(parse_date(source)?)),
             RustType::DateTime => Ok(Self::DateTime(parse_datetime(source)?)),
             RustType::Bytes => {
+                // ---- 字节数组与 Data URL Base64 兼容 ----
                 // 兼容前端直接传字节数组，以及带 Data URL 前缀的 Base64 文本。
                 if let Value::Array(items) = raw {
                     let mut bytes = Vec::with_capacity(items.len());
@@ -195,9 +198,11 @@ impl SqlValue {
         if v.is_null() {
             return Ok(Self::Null);
         }
+        // ---- 读取列类型信息并准备统一解码错误 ----
         let type_info = v.type_info();
         let name = type_info.name();
         let decode_err = |_| ApiError::internal("读取数据时遇到无法识别的内容");
+        // ---- 按 PostgreSQL 列类型分派解码 ----
         let value = match name {
             "VARCHAR" | "TEXT" | "BPCHAR" | "CHAR" | "NAME" | "CITEXT" => {
                 Self::Str(String::decode(v.clone()).map_err(decode_err)?)
@@ -233,6 +238,7 @@ impl SqlValue {
                 Self::DateTime(dt.naive_utc())
             }
             "BYTEA" => Self::Bytes(Vec::<u8>::decode(v.clone()).map_err(decode_err)?),
+            // ---- 未知类型的协议兜底 ----
             _ => {
                 if v.format() == PgValueFormat::Text {
                     Self::Str(v.as_str().map_err(decode_err)?.to_string())

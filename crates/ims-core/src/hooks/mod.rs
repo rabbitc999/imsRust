@@ -12,6 +12,7 @@ use ims_security::LoginUser;
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
+/// 内置模型钩子：用户密码与角色同步、智能助手配置热生效，关联写入复用同一事务句柄。
 pub mod builtin;
 
 /// 钩子执行上下文：携带同一事务句柄与当前操作行，禁止使用事务外连接。

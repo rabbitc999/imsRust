@@ -13,10 +13,13 @@ use std::sync::Arc;
 /// 统计与工单导出的可选筛选条件：起止日期与院系。
 #[derive(Debug, Default, Deserialize)]
 pub struct ReportQuery {
+    /// 统计起始日期，缺省由统计服务决定。
     #[serde(default)]
     pub from: Option<String>,
+    /// 统计截止日期，缺省由统计服务决定。
     #[serde(default)]
     pub to: Option<String>,
+    /// 院系筛选条件，缺省不限院系且受当前用户可见范围约束。
     #[serde(default)]
     pub department: Option<String>,
 }

@@ -263,6 +263,7 @@ async fn schema_sync_insert_select_update_delete() {
     sync_schema(&db, &[&DEPT_META]).await.unwrap();
     sync_schema(&db, &[&DEPT_META]).await.unwrap();
 
+    // ---- 事务插入与字段回读 ----
     let mut r1 = row("研发一部");
     r1.insert("parentId".into(), json!("parent-1"));
     let mut r2 = row("研发二部");
@@ -290,6 +291,7 @@ async fn schema_sync_insert_select_update_delete() {
     assert!(found.get("enabled").and_then(Value::as_bool).unwrap());
     assert!(!found.contains_key("dept_name"));
 
+    // ---- 分页查询、条件筛选与计数 ----
     let mut query = Query::of(&DEPT_META);
     query.where_value("deptName", OperatorType::Like, SqlValue::Str("研发".into()));
     query.order_by("deptName", false);
@@ -302,6 +304,7 @@ async fn schema_sync_insert_select_update_delete() {
     not_like.where_value("deptName", OperatorType::NotLike, SqlValue::Str("二部".into()));
     assert_eq!(db.count(&not_like).await.unwrap(), 1);
 
+    // ---- 事务更新与结果校验 ----
     let id1_copy = id1.clone();
     let updated = db
         .transaction(|tx| {
@@ -319,6 +322,7 @@ async fn schema_sync_insert_select_update_delete() {
     let after = db.find_by_id(&DEPT_META, &id1).await.unwrap().unwrap();
     assert_eq!(after.get("deptName").and_then(Value::as_str), Some("研发一部（调整）"));
 
+    // ---- 必填校验与业务错误文案 ----
     // 非空校验在 SQL 之前生效，错误文案为业务语言。
     let missing = db
         .transaction(|tx| {
@@ -330,6 +334,7 @@ async fn schema_sync_insert_select_update_delete() {
     assert_eq!(missing.status, Status::BadRequest);
     assert!(missing.message.contains("部门名称") && missing.message.contains("不能为空"));
 
+    // ---- 事务删除与清理 ----
     let deleted = db
         .transaction(|tx| {
             let db = db.clone();
@@ -351,6 +356,7 @@ async fn transaction_commit_and_rollback() {
     let mut query = Query::of(&DEPT_META);
     query.where_value("deptName", OperatorType::Eq, SqlValue::Str("事务回滚测试".into()));
 
+    // ---- 回调失败时整批回滚 ----
     // 回调返回 Err 后必须整批回滚。
     let outcome: Result<(), ims_common::error::ApiError> = db
         .transaction(|tx| {
@@ -364,6 +370,7 @@ async fn transaction_commit_and_rollback() {
     assert!(outcome.is_err());
     assert_eq!(db.count(&query).await.unwrap(), 0);
 
+    // ---- 回调成功时提交与事务内可见性 ----
     // 回调返回 Ok 后必须提交，同一事务内的写入可见。
     let query_copy = query.clone();
     let id = db

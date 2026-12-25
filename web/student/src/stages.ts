@@ -5,6 +5,7 @@ export interface StageDef {
   name: string
 }
 
+/** 毕业论文全过程 14 个过程节点的编码与中文展示名清单，按流程先后顺序排列，供进度展示与状态映射使用。 */
 export const STAGES: StageDef[] = [
   { code: 'TOPIC_CONFIRM', name: '选题确认' },
   { code: 'TASK_BOOK', name: '任务书下达' },

@@ -143,6 +143,7 @@ pub fn parse_openai_sse_line(line: &str, acc: &mut StreamAccumulator) -> Result<
     if data.is_empty() {
         return Ok(false);
     }
+    // ---- 结束标记与错误响应判定 ----
     if data == "[DONE]" {
         acc.stopped = true;
         return Ok(true);
@@ -151,6 +152,7 @@ pub fn parse_openai_sse_line(line: &str, acc: &mut StreamAccumulator) -> Result<
     if let Some(err) = body.get("error") {
         return Err(redact(&err.to_string()));
     }
+    // ---- 增量内容与工具调用累积 ----
     let Some(choice) = body.get("choices").and_then(Value::as_array).and_then(|a| a.first()) else {
         return Ok(false);
     };
@@ -617,6 +619,7 @@ impl ProviderClient {
         for (name, value) in headers {
             request = request.header(&name, &value);
         }
+        // ---- 取消感知发送与 HTTP 状态检查 ----
         let response = tokio::select! {
             result = request.json(&body).send() => result,
             _ = cancel.cancelled() => return Err(cancelled_failure()),
@@ -626,12 +629,14 @@ impl ProviderClient {
             let detail = response.text().await.unwrap_or_default();
             return Err(vision_or_http_failure(self.provider, status, &detail, &self.key));
         }
+        // ---- 响应体解析与错误拦截 ----
         let raw = response.text().await.map_err(|err| http_failure(err, &self.key))?;
         let data: Value = serde_json::from_str(&raw)
             .map_err(|_| ModelFailure::new(502, "模型回复失败", "invalid response body", Some(&self.key)))?;
         if let Some(err) = data.get("error") {
             return Err(ModelFailure::new(502, "模型回复失败", err.to_string(), Some(&self.key)));
         }
+        // ---- 按供应商提取回复内容 ----
         if self.provider == Provider::Anthropic {
             let content = data.get("content").unwrap_or(&Value::Null);
             let (text, reasoning, calls, blocks) = parse_anthropic_content(content);

@@ -41,6 +41,7 @@ impl Harness {
             .ok()?;
         parsed.set_path(&format!("/{}", db_name));
         let db_url = parsed.to_string();
+        // ---- 核心服务初始化 ----
         let db = Db::connect(&db_url).await.ok()?;
         let services = Arc::new(
             AppServices::init(
@@ -55,6 +56,7 @@ impl Harness {
             .await
             .ok()?,
         );
+        // ---- 用户侧基础数据写入 ----
         let p = db.pool();
         sqlx::query("INSERT INTO sys_portal (setting_id, code, name, description, enabled, sort_no) VALUES ($1,$2,$3,$4,$5,$6)")
             .bind("p1").bind("student").bind("学生端").bind("学生入口").bind(true).bind(1)
@@ -83,6 +85,7 @@ impl Harness {
                 .bind(id).bind(portal).bind(account).bind(name).bind(cohort).bind(status).bind(email).bind(student_id)
                 .execute(p).await.ok()?;
         }
+        // ---- 应用状态与三端路由装配 ----
         let state = Arc::new(AppState {
             services,
             ai: None,

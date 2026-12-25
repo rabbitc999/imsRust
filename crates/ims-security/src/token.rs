@@ -15,11 +15,16 @@ type HmacSha256 = Hmac<Sha256>;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 /// 令牌载荷；管理端只含 uid/ver/exp，用户侧额外标记 side 与 portal。
 pub struct Claims {
+    /// 用户主键，不包含账号与权限信息。
     pub uid: String,
+    /// 签发时的令牌失效版本，与库中当前版本比对。
     pub ver: i64,
+    /// 过期时间戳（秒），校验时按服务器当前时间判断。
     pub exp: i64,
+    /// 侧别标记，用户侧为 `portal`，管理端省略以兼容旧版载荷。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side: Option<String>,
+    /// 用户侧入口编号，取 `teacher` 或 `student`，管理端省略。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub portal: Option<String>,
 }

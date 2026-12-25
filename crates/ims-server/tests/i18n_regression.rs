@@ -37,6 +37,7 @@ impl Harness {
             .ok()?;
         parsed.set_path(&format!("/{}", db_name));
         let db = Db::connect(parsed.as_ref()).await.ok()?;
+        // ---- 核心服务与语言目录加载 ----
         let services = Arc::new(
             AppServices::init(db, "i18n-regression-secret", false, true, true, 1500,
                 "logs/test.log".to_string())
@@ -55,6 +56,7 @@ impl Harness {
             )
             .ok()?,
         );
+        // ---- 应用状态与三端路由装配 ----
         let state = Arc::new(AppState {
             services,
             ai: None,

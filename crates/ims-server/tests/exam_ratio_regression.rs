@@ -38,6 +38,7 @@ impl Harness {
             .ok()?;
         parsed.set_path(&format!("/{}", db_name));
         let db = Db::connect(parsed.as_ref()).await.ok()?;
+        // ---- 服务初始化与基础数据写入 ----
         let services = Arc::new(
             AppServices::init(
                 db.clone(),
@@ -64,6 +65,7 @@ impl Harness {
             .execute(&p).await.ok()?;
         sqlx::query("INSERT INTO sys_portal_user (id, portal_id, account, password_hash, name, gender, cohort, status, email, email_verified, profile_id, department_id, token_version, created_at) VALUES ('u1','00000000-0000-4000-8000-000000000001','2242151202',NULL,'学生甲','男',2026,'STUDYING','s1@example.com',false,'s1','d1',0,'2026-01-01 00:00:00'),('u2','00000000-0000-4000-8000-000000000002','T20260001',NULL,'出题教师','男',2026,'ACTIVE','t1@example.com',false,'t1','d1',0,'2026-01-01 00:00:00')")
             .execute(&p).await.ok()?;
+        // ---- 应用状态与双端路由装配 ----
         let state = Arc::new(AppState {
             services,
             ai: None,
@@ -189,6 +191,7 @@ async fn paper_ratio_retake_ratio_warning_and_cap_work_end_to_end() {
 
     let p1_id = create_text_paper_and_grade(&h, &teacher1, &student1, "原卷", 70.0, "", None, 64).await;
 
+    // ---- 补考卷创建、超比例警告与边界拦截 ----
     // 补考试卷占比 40、关联原卷；70 + 40 = 110 超过 100 应给出警告但不阻止保存。
     let (status, p2) = h.req(&h.teacher, Method::POST, "/api/teacher/exam/papers", Some(json!({
         "title": "补考卷", "enabled": true, "audience": "ADVISED", "useForFinalScore": true,
@@ -214,6 +217,7 @@ async fn paper_ratio_retake_ratio_warning_and_cap_work_end_to_end() {
     assert_eq!(t_papers["totalRatio"], "110");
     assert!(t_papers["ratioWarning"].as_str().unwrap_or("").contains("超过 100"));
 
+    // ---- 多卷加权计算与不归一化口径 ----
     // 0.7 * 64 + 0.4 * 98 = 84.0，不自动归一化比例。
     let (status, annotate) = h.req(&h.teacher, Method::POST, "/api/teacher/exam/final-marks/annotate", Some(json!({"paperId": p2_id})), Some(&teacher1)).await;
     assert_eq!(status, StatusCode::OK, "最终标注失败：{annotate}");
@@ -226,6 +230,7 @@ async fn paper_ratio_retake_ratio_warning_and_cap_work_end_to_end() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(score["score"]["examScore"], "84.0");
 
+    // ---- 补考折算与总分封顶 ----
     // 补考折算比例 0.8：满分 100 折算为 80，叠加原卷 44.8 与补考卷 39.2 得 164.0，总分封顶 100。
     let p3_id = create_text_paper_and_grade(&h, &teacher1, &student1, "折算补考卷", 100.0, &p1_id, Some(0.8), 100).await;
     let (status, annotate2) = h.req(&h.teacher, Method::POST, "/api/teacher/exam/final-marks/annotate", Some(json!({"paperId": p3_id})), Some(&teacher1)).await;

@@ -178,6 +178,7 @@ impl PortalFileService {
         self.dissertation.require_portal(user, portal)?;
         let meta = self.registry.require_internal("disPortalFile")?;
         let mut q = Query::of(meta);
+        // ---- 规范化分类并按入口与归属注入过滤条件 ----
         let cat = category.map(str::trim).filter(|s| !s.is_empty()).map(str::to_ascii_uppercase);
         match (portal, cat.as_deref()) {
             ("student", None | Some(CATEGORY_THESIS)) => {
@@ -201,6 +202,7 @@ impl PortalFileService {
             }
             _ => return Err(ApiError::bad_request("不支持的文件分类")),
         }
+        // ---- 按创建时间倒序查询并组装文件项 ----
         q.order_by("createdAt", true);
         let rows = self.db.select_all(&q).await?;
         let items: Vec<Value> = rows.into_iter().map(|row| json!({

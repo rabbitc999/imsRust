@@ -55,6 +55,7 @@ function navHref(key: string): string {
 
 /** 合并服务端菜单与固定入口并去重、按分组排序；activePath 决定高亮，合并重复配置避免多处同时高亮。 */
 function navHtml(activePath: string): string {
+  // ---- 汇总服务端导航项并剔除合并入口 ----
   const groups = new Map<string, Array<{ key: string; name: string }>>()
   // 这三项配置统一在「AI 模型管理」页维护，避免同一页面出现多个重复入口与同时高亮。
   const mergedKeys = new Set(['aiMcpServer', 'aiSkill', 'aiModel'])
@@ -64,6 +65,7 @@ function navHtml(activePath: string): string {
     list.push({ key: item.key, name: displayName(item.name) })
     groups.set(item.group, list)
   }
+  // ---- 追加固定功能入口并去重 ----
   const extra: Array<{ group: string; label: string; href: string; match: string }> = [
     { group: '工作台', label: '工作台', href: '#/dashboard', match: '/dashboard' },
     { group: '智能助手', label: '智能助手', href: '#/ai', match: '/ai' },
@@ -89,6 +91,7 @@ function navHtml(activePath: string): string {
     }
     groups.set(item.group, list)
   }
+  // ---- 分组排序与高亮渲染 ----
   const order = ['工作台', '业务数据', '系统管理', '智能助手', '个人']
   const keys = [...groups.keys()].sort((a, b) => {
     const ia = order.indexOf(a)

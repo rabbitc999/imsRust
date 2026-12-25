@@ -28,10 +28,15 @@ pub struct FileService {
 
 /// 上传结果，直接给前端 IMAGE 字段使用。
 pub struct StoredFile {
+    /// 落库后生成的文件主键，供后续下载或关联引用。
     pub id: String,
+    /// 清洗后的原始文件名，用于展示与下载响应头。
     pub name: String,
+    /// 文件 MIME 类型，空值时按二进制流处理。
     pub content_type: String,
+    /// 文件字节数，受 10MB 上传上限约束。
     pub size: i64,
+    /// 供前端使用的访问地址，私有文件走权限下载，非私有图片走公开裸地址。
     pub url: String,
 }
 

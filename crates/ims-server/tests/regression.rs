@@ -49,6 +49,7 @@ impl Harness {
             .ok()?;
         parsed.set_path(&format!("/{}", db_name));
         let db_url = parsed.to_string();
+        // ---- 核心服务与路由装配 ----
         let db = Db::connect(&db_url).await.ok()?;
         let services = Arc::new(
             AppServices::init(db, "regression-secret", true, true, true, 1500, "logs/test.log".to_string())
@@ -82,6 +83,7 @@ impl Harness {
             admin_id: String::new(),
             errors: Vec::new(),
         };
+        // ---- 管理员登录与令牌初始化 ----
         let (status, body) = harness.request(Method::POST, "/api/auth/login", None, Some(json!({"username":"admin","password":"123456"}))).await;
         assert_eq!(status, StatusCode::OK, "初始管理员登录失败：{body}");
         harness.token = body["token"].as_str().unwrap_or_default().to_string();

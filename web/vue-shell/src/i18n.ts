@@ -70,8 +70,8 @@ function stringsUrl(base: string, targetLocale?: string): string {
   return url.toString()
 }
 
-/** 拉取字符串字典并合并；失败时静默保持内置默认，不抛异常。 */
 // ---- 对外接口 ----
+/** 拉取字符串字典并合并；失败时静默保持内置默认，不抛异常。 */
 export async function loadStrings(targetLocale?: string, apiPrefix = ''): Promise<void> {
   const base = basePath(apiPrefix)
   await loadConfig(base)

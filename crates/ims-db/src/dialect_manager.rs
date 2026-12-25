@@ -932,6 +932,7 @@ mod tests {
         sq.limit = Some(10);
         sq.offset = Some(20);
 
+        // ---- SELECT 语句与参数绑定断言 ----
         let stmt = sq.build();
         assert_eq!(
             stmt.sql,
@@ -951,6 +952,7 @@ mod tests {
         assert_eq!(stmt.sql.matches('?').count(), stmt.params.len());
         assert!(!stmt.sql.contains('$') && !stmt.sql.contains('`') && !stmt.sql.contains("DROP TABLE ims_test_department"));
 
+        // ---- COUNT 语句与占位符数量断言 ----
         let count = sq.build_count();
         assert_eq!(
             count.sql,
@@ -959,6 +961,7 @@ mod tests {
         assert_eq!(count.params.len(), 4);
         assert_eq!(count.sql.matches('?').count(), count.params.len());
 
+        // ---- DELETE 语句与占位符数量断言 ----
         let delete = sq.build_delete();
         assert_eq!(
             delete.sql,

@@ -56,6 +56,7 @@ export async function render(): Promise<void> {
   if (rendering) return
   rendering = true
   try {
+    // ---- 加载多语言文案并匹配路由 ----
     await loadStrings(undefined, '/api/teacher')
     let path = currentPath()
     const route = routes.find((item) => item.pattern.test(path))
@@ -63,6 +64,7 @@ export async function render(): Promise<void> {
       navigate('/dashboard')
       return
     }
+    // ---- 清理上一视图并渲染公共登录页 ----
     cleanup?.()
     cleanup = undefined
 
@@ -78,6 +80,7 @@ export async function render(): Promise<void> {
       return
     }
 
+    // ---- 登录态与用户态校验 ----
     if (!signedIn()) {
       navigate('/login?redirect=' + encodeURIComponent(path))
       return
@@ -87,6 +90,7 @@ export async function render(): Promise<void> {
       navigate('/login')
       return
     }
+    // ---- 挂载外框并渲染目标视图 ----
     const page = ensureShell(path)
     const title = t(route.title)
     setShellTitle(title)

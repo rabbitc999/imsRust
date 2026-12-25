@@ -2,9 +2,13 @@
 //!
 //! 未开启外部中间件时，所有功能均由内存实现承担，本地开发与测试无需安装 Redis / RabbitMQ。
 
+/// 缓存抽象：可选 Redis 实现与零外部依赖的内存实现。
 pub mod cache;
+/// 基础设施层统一错误类型。
 pub mod error;
+/// 示例系统常用异步事件类型与事件信封构造函数。
 pub mod events;
+/// 消息总线抽象：可选 RabbitMQ 实现与进程内内存回退。
 pub mod mq;
 
 pub use cache::{build_cache, Cache, CacheHealth, MemoryCache, RedisCache};

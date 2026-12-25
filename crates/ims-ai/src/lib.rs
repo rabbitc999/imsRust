@@ -449,6 +449,7 @@ impl AiEngine {
         let manuals = skill::load(&configs, &keys);
         let skills = manuals.names.clone();
         let skill_errors = manuals.errors.clone();
+        // ---- 外部进程工具按需挂载 ----
         let mut external_clients = Vec::new();
         let mut mcp_status = Vec::new();
         if external_allowed {
@@ -475,6 +476,7 @@ impl AiEngine {
                 mcp_status.push(entry);
             }
         }
+        // ---- 会话运行态组装 ----
         Ok(Session {
             turn_lock: tokio::sync::Mutex::new(()),
             context: parking_lot::Mutex::new(ContextState::default()),

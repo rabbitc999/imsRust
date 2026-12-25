@@ -5,11 +5,17 @@
 //! 默认方言为 PostgreSQL（双引号与 `$1` 占位符），保持原有行为逐字节兼容；
 //! MySQL 与 SQLite 方言可用于查询构建，执行路径按阶段启用。
 
+/// PostgreSQL 方言：标识符引用、列类型映射与文本转换。
 pub mod dialect;
+/// SQL 方言管理器：统一封装 PostgreSQL、MySQL 与 SQLite 的语法差异。
 pub mod dialect_manager;
+/// 元数据驱动的 SQL 查询构建器。
 pub mod query;
+/// 启动期表结构同步：只建表、只补列，不改类型、不删列。
 pub mod schema;
+/// 基于 `sqlx` 的 PostgreSQL 会话、事务与模型读写。
 pub mod session;
+/// 数据库值与 JSON 值之间的双向转换。
 pub mod value;
 
 pub use dialect::PostgresDialect;

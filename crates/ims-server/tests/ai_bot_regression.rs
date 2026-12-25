@@ -31,6 +31,7 @@ impl MockModel {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let capture = Arc::clone(&seen);
+        // ---- 请求读取与负载捕获 ----
         thread::spawn(move || {
             for stream in listener.incoming().flatten() {
                 let mut stream = stream;
@@ -62,6 +63,7 @@ impl MockModel {
                     if let Ok(mut captured) = capture.lock() {
                         captured.push(payload.clone());
                     }
+                    // ---- 工具调用判定与回复体构造 ----
                     let messages = payload.get("messages").and_then(Value::as_array).cloned().unwrap_or_default();
                     // 仅当上一轮工具结果刚回填时给最终回复，保证每轮新对话都能触发一次工具调用。
                     let just_finished_tool = messages.last()
@@ -98,6 +100,7 @@ impl MockModel {
                             }]
                         })
                     };
+                    // ---- 流式与非流式响应发送 ----
                     let raw = content.to_string();
                     let response = if payload.get("stream").and_then(Value::as_bool).unwrap_or(false) {
                         format!(
@@ -149,6 +152,7 @@ impl Harness {
             .ok()?;
         parsed.set_path(&format!("/{}", db_name));
         let db_url = parsed.to_string();
+        // ---- 核心服务与路由装配 ----
         let db = Db::connect(&db_url).await.ok()?;
         let services = Arc::new(
             AppServices::init(db, "ai-regression-secret", true, true, true, 1500, "logs/test.log".to_string())
@@ -182,6 +186,7 @@ impl Harness {
             admin_id: String::new(),
             model_id: String::new(),
         };
+        // ---- 管理员登录与模型配置 ----
         let (status, login) = h.request(Method::POST, "/api/auth/login", Some(json!({"username":"admin","password":"123456"}))).await;
         assert_eq!(status, StatusCode::OK, "初始管理员登录失败：{login}");
         h.token = login["token"].as_str().unwrap_or_default().to_string();
@@ -200,6 +205,7 @@ impl Harness {
         assert_eq!(created["maxToolAccess"], "READ_ONLY");
         h.model_id = created["id"].as_str().unwrap_or_default().to_string();
 
+        // ---- 灰度网关装配与应用替换 ----
         // 灰度比对需要旧后端默认身份；在登录拿到令牌后装配网关。
         std::env::set_var("IMS_LEGACY_AUTHORIZATION", format!("Bearer {}", h.token));
         let gateway = BotGateway::init(h.services.clone(), ai, Some(mock.base_url())).await.unwrap();

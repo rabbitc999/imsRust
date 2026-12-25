@@ -146,6 +146,7 @@ export async function streamChat(
   body: StreamChatRequest,
   onEvent: (event: ChatEvent) => void
 ): Promise<void> {
+  // ---- 建立流式连接与响应校验 ----
   const headers: Record<string, string> = { Accept: 'application/x-ndjson', 'Content-Type': 'application/json' }
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
@@ -163,6 +164,7 @@ export async function streamChat(
     throw new ApiError(errorMessage(error, `请求失败（${response.status}）`), response.status)
   }
   if (!response.body) throw new Error('对话连接中断，已显示的回复和已执行的操作仍然有效')
+  // ---- 逐块解码与事件消费 ----
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let pending = ''

@@ -114,6 +114,7 @@ fn collect_diffs(left: &Value, right: &Value, path: &str, out: &mut Vec<String>)
                 }
             }
         }
+        // ---- 数组长度与逐项递归比对 ----
         (Value::Array(l), Value::Array(r)) => {
             if l.len() != r.len() {
                 out.push(format!("字段「{}」的条数不一致", path));
@@ -122,6 +123,7 @@ fn collect_diffs(left: &Value, right: &Value, path: &str, out: &mut Vec<String>)
                 collect_diffs(lval, rval, &format!("{}[{}]", path, idx), out);
             }
         }
+        // ---- 标量值差异与类型不一致判定 ----
         (Value::String(l), Value::String(r)) => {
             if l != r {
                 out.push(format!("字段「{}」的值不一致", path));

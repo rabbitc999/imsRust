@@ -133,8 +133,11 @@ fn check_enum(value: &str, allowed: &[&str], option: &str) -> Result<String> {
 /// 属性项：`key` 或 `key = value`；`quoted` 区分字符串字面量与裸标识符/数字。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttrItem {
+    /// 属性名，例如 `name`、`table` 或 `not_null`。
     pub key: String,
+    /// 等号右侧的取值；无等号的开关型属性为空。
     pub value: Option<String>,
+    /// 取值是否来自带引号的字符串字面量，用于区分字符串与裸标识符或数字。
     pub quoted: bool,
 }
 
@@ -245,40 +248,70 @@ pub fn parse_attr_items(body: &str) -> Result<Vec<AttrItem>> {
 /// `#[model(...)]` 解析结果，字段均为 `Option` 以区分「显式声明」与「省略」。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelAttrs {
+    /// 模型中文显示名。
     pub name: Option<String>,
+    /// 物理表名，校验为蛇形命名。
     pub table: Option<String>,
+    /// 界面图标样式名。
     pub icon: Option<String>,
+    /// 列表展示用的记录标题模板，例如 `${name}`。
     pub text: Option<String>,
+    /// 查看操作的权限点键名。
     pub view_key: Option<String>,
+    /// 编辑操作的权限点键名。
     pub edit_key: Option<String>,
+    /// 删除操作的权限点键名。
     pub delete_key: Option<String>,
+    /// 模型等级对应的查看权限。
     pub look: Option<String>,
+    /// 模型等级对应的编辑权限。
     pub edit: Option<String>,
+    /// 模型等级对应的删除权限。
     pub delete: Option<String>,
 }
 
 /// `#[field(...)]` 解析结果，语义与宏的 `FieldOpts` 对齐。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FieldAttrs {
+    /// 物理列名，省略时按字段名推导。
     pub column: Option<String>,
+    /// 字段中文显示名。
     pub text: Option<String>,
+    /// 字段种类，例如 `MODEL_ID` 标识主键。
     pub kind: Option<String>,
+    /// 字段在表单与表格中的显示顺序。
     pub order: Option<i32>,
+    /// 是否为固定列，不参与使用者自定义显隐。
     pub fixed: bool,
+    /// 是否默认在界面可见，与宏一致默认为 true。
     pub visible: bool,
+    /// 字段级别的查看权限。
     pub look_perm: Option<String>,
+    /// 字段级别的编辑权限。
     pub edit_perm: Option<String>,
+    /// 对应的 Rust 字段类型。
     pub rust: Option<String>,
+    /// 关联模型名，用于外键下拉选择。
     pub by_model: Option<String>,
+    /// 枚举类型名，用于枚举选项下拉。
     pub by_enum: Option<String>,
+    /// 生成候选值的函数名。
     pub function: Option<String>,
+    /// 是否使用关联表外键作为取值来源。
     pub use_related_fk: bool,
+    /// 是否必填，可由 `not_null_msg` 隐含开启。
     pub not_null: bool,
+    /// 必填校验失败时的中文提示。
     pub not_null_msg: Option<String>,
+    /// 数值下限，0 表示不限制。
     pub min: i32,
+    /// 数值上限或字符串最大长度，0 表示不限制。
     pub max: i32,
+    /// 长度校验失败时的中文提示。
     pub length_msg: Option<String>,
+    /// 正则表达式校验规则。
     pub pattern: Option<String>,
+    /// 正则校验失败时的中文提示。
     pub pattern_msg: Option<String>,
 }
 
@@ -463,16 +496,22 @@ pub fn check_ident(val: &str, option: &str) -> Result<()> {
 /// 从源码中解析出的单个模型字段。
 #[derive(Debug, Clone)]
 pub struct ParsedField {
+    /// 源码中的 Rust 字段名。
     pub rust_name: String,
+    /// 源码中的 Rust 字段类型文本。
     pub rust_type: String,
+    /// 该字段的 `#[field(...)]` 解析结果。
     pub attrs: FieldAttrs,
 }
 
 /// 从源码中解析出的完整模型声明。
 #[derive(Debug, Clone)]
 pub struct ParsedModel {
+    /// 模型结构体名。
     pub struct_name: String,
+    /// 结构体的 `#[model(...)]` 解析结果。
     pub attrs: ModelAttrs,
+    /// 按声明顺序排列的字段集合。
     pub fields: Vec<ParsedField>,
 }
 

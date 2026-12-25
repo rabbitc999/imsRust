@@ -42,6 +42,7 @@ fn parse_document(xml: &str) -> Result<(String, Vec<(String, String)>), ApiError
     let mut buffer = String::new();
     let mut current_row: Vec<String> = Vec::new();
 
+    // ---- 遍历正文事件提取标题与两列表格行 ----
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => match e.local_name().as_ref() {
@@ -90,6 +91,7 @@ fn parse_document(xml: &str) -> Result<(String, Vec<(String, String)>), ApiError
             _ => {}
         }
     }
+    // ---- 校验标题与内容行完整性 ----
     if title.is_empty() || rows.is_empty() {
         return Err(ApiError::bad_request("Word 文档缺少可转换的标题或内容"));
     }

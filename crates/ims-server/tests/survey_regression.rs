@@ -38,6 +38,7 @@ impl Harness {
             .ok()?;
         parsed.set_path(&format!("/{}", db_name));
         let db = Db::connect(parsed.as_ref()).await.ok()?;
+        // ---- 服务初始化与基础数据写入 ----
         let services = Arc::new(
             AppServices::init(
                 db.clone(),
@@ -64,6 +65,7 @@ impl Harness {
             .execute(p).await.ok()?;
         sqlx::query("INSERT INTO sys_portal_user (id, portal_id, account, password_hash, name, gender, cohort, status, email, email_verified, profile_id, department_id, token_version, created_at) VALUES ('u1','00000000-0000-4000-8000-000000000001','2242151202',NULL,'测试学生','男',2026,'STUDYING','stu@example.com',false,'s1','d1',0,'2026-01-01 00:00:00'),('u2','00000000-0000-4000-8000-000000000002','T20260001',NULL,'测试教师','男',2026,'ACTIVE','tea@example.com',false,'t1','d1',0,'2026-01-01 00:00:00')")
             .execute(p).await.ok()?;
+        // ---- 应用状态与三端路由装配 ----
         let state = Arc::new(AppState {
             services,
             ai: None,
@@ -148,6 +150,7 @@ async fn survey_question_configuration_scoring_and_average_work_end_to_end() {
     assert_eq!(status, StatusCode::OK);
     let admin_token = admin["token"].as_str().expect("管理端应返回令牌");
 
+    // ---- 题目配置与字数边界校验 ----
     // 管理员配置单选、多选、主观三道题。
     let (status, q1) = h.req(&h.admin, Method::POST, "/api/admin/survey/questions", Some(json!({
         "title": "指导态度是否认真", "kind": "SINGLE", "required": true, "sortNo": 1, "enabled": true,
@@ -180,6 +183,7 @@ async fn survey_question_configuration_scoring_and_average_work_end_to_end() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(questions["questions"].as_array().expect("题目列表应为数组").len(), 3);
 
+    // ---- 首次设密与问卷表单读取 ----
     // 学生与教师分别完成首次设密。
     let student_token = h.portal_token("student", "2242151202", "stu@example.com").await;
     let teacher_token = h.portal_token("teacher", "T20260001", "tea@example.com").await;
@@ -199,6 +203,7 @@ async fn survey_question_configuration_scoring_and_average_work_end_to_end() {
     let multi_opt_a = all_options[2].clone();
     let multi_opt_b = all_options[3].clone();
 
+    // ---- 非法选项与主观题字数限制拦截 ----
     // 非法选项必须拒绝。
     let (status, _) = h.req(&h.student, Method::POST, "/api/student/survey/submit", Some(json!({
         "answers": [{"questionId": single_id, "optionIds": ["not-an-option"]}]
@@ -217,6 +222,7 @@ async fn survey_question_configuration_scoring_and_average_work_end_to_end() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "字数限制应拦截：{text}");
     }
 
+    // ---- 问卷提交、平均分计算与防重复提交 ----
     // 单选 5 分、多选 (2+4)/2=3 分、主观不计分，问卷平均分为 4.0。
     let (status, submitted) = h.req(&h.student, Method::POST, "/api/student/survey/submit", Some(json!({
         "answers": [
@@ -232,6 +238,7 @@ async fn survey_question_configuration_scoring_and_average_work_end_to_end() {
     let (status, _) = h.req(&h.student, Method::POST, "/api/student/survey/submit", Some(json!({"answers": []})), Some(&student_token)).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
+    // ---- 教师与管理端统计查询 ----
     // 教师查看自己的平均分与逐题统计。
     let (status, summary) = h.req(&h.teacher, Method::GET, "/api/teacher/survey/summary", None, Some(&teacher_token)).await;
     assert_eq!(status, StatusCode::OK);
@@ -249,6 +256,7 @@ async fn survey_question_configuration_scoring_and_average_work_end_to_end() {
     assert_eq!(admin_stats["teachers"][0]["teacherName"], "测试教师");
     assert_eq!(admin_stats["teachers"][0]["avgScore"], "4.0");
 
+    // ---- 跨端口越权防护与题目删除限制 ----
     // 跨端口与越权防护：教师令牌不能提交学生问卷，学生令牌不能读取管理端统计。
     let (status, _) = h.req(&h.student, Method::GET, "/api/student/survey/questions", None, Some(&teacher_token)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);

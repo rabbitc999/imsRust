@@ -73,18 +73,31 @@ pub struct AppConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerConfig {
+    /// 管理端监听地址，默认仅本机访问。
     pub admin_host: String,
+    /// 管理端监听端口，取值范围 1~65535；0 会在校验时被拒绝。
     pub admin_port: u16,
+    /// 教师端监听地址；`portal` 模式下须与 `student_host` 一致。
     pub teacher_host: String,
+    /// 教师端监听端口，取值范围 1~65535；`portal` 模式下须与 `student_port` 一致且与管理端不同。
     pub teacher_port: u16,
+    /// 学生端监听地址；`portal` 模式下须与 `teacher_host` 一致。
     pub student_host: String,
+    /// 学生端监听端口，取值范围 1~65535；`portal` 模式下须与 `teacher_port` 一致。
     pub student_port: u16,
+    /// 是否启动管理端服务；`all` 模式下必须为 true。
     pub admin_enabled: bool,
+    /// 是否启动教师端服务；`portal` 与 `all` 模式下必须为 true。
     pub teacher_enabled: bool,
+    /// 是否启动学生端服务；`portal` 与 `all` 模式下必须为 true。
     pub student_enabled: bool,
+    /// 管理端前端构建产物目录，相对工作目录或绝对路径。
     pub static_dir: String,
+    /// 教师端前端构建产物目录；`portal` 合并端口下需指向合并构建产物。
     pub teacher_static_dir: String,
+    /// 学生端前端构建产物目录；`portal` 合并端口下需指向合并构建产物。
     pub student_static_dir: String,
+    /// 是否启用可选 Vue 页面外壳示例，开启后可通过管理端 `/vue-shell/` 访问。
     pub vue_shell_enabled: bool,
     /// 端口装配模式：separated 三端分离、portal 教师学生合并、all 三端同端口合并。
     pub merge_mode: String,
@@ -129,10 +142,15 @@ impl ServerConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DatabaseConfig {
+    /// 数据库方言，仅支持 `postgres`、`mysql` 或 `sqlite`，大小写不敏感。
     pub dialect: String,
+    /// 主数据库连接串，不能为空；需与 `dialect` 驱动的协议一致。
     pub url: String,
+    /// 连接池最大连接数，默认 10，须大于 0 才能承载请求。
     pub max_connections: u32,
+    /// 建立数据库连接的超时时间（秒），默认 10。
     pub connect_timeout_secs: u64,
+    /// 连接加密策略：`prefer` 优先加密、`disable` 不加密、`require` 强制加密。
     pub ssl_mode: String,
 }
 
@@ -154,10 +172,15 @@ impl Default for DatabaseConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RedisConfig {
+    /// 是否启用 Redis；关闭时缓存与消息回退到应用内实现。
     pub enabled: bool,
+    /// Redis 连接地址，校验要求非空；启用时服务须可达。
     pub url: String,
+    /// 所有缓存键的统一前缀，便于多环境隔离。
     pub key_prefix: String,
+    /// 未单独指定过期时间时的默认缓存有效期（秒）。
     pub default_ttl_secs: u64,
+    /// 连接 Redis 的超时时间（秒）。
     pub connect_timeout_secs: u64,
 }
 
@@ -179,12 +202,19 @@ impl Default for RedisConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RabbitMqConfig {
+    /// 是否启用 RabbitMQ 事件消息通道，本地默认关闭。
     pub enabled: bool,
+    /// AMQP 连接地址，校验要求非空，其中 `%2f` 表示默认虚拟主机。
     pub url: String,
+    /// 事件交换机名称。
     pub exchange: String,
+    /// 交换机类型，常用 `topic`、`direct` 或 `fanout`。
     pub exchange_type: String,
+    /// 消费者队列名称。
     pub queue: String,
+    /// 单次从队列预取的消息条数，默认 16。
     pub prefetch: u32,
+    /// 是否开启发布确认，确保消息投递可靠。
     pub publisher_confirms: bool,
 }
 
@@ -208,9 +238,13 @@ impl Default for RabbitMqConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CacheConfig {
+    /// 是否启用业务缓存。
     pub enabled: bool,
+    /// 缓存后端，仅支持 `memory`（进程内存）或 `redis`（需同时启用 Redis）。
     pub backend: String,
+    /// 内存缓存最多保留的条目数，默认 2048。
     pub max_entries: usize,
+    /// 缓存条目的默认有效期（秒）。
     pub default_ttl_secs: u64,
 }
 
@@ -231,9 +265,13 @@ impl Default for CacheConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AuthConfig {
+    /// 登录令牌 HMAC 签名密钥，校验要求非空；生产环境须覆盖本地默认值并妥善保管。
     pub secret: String,
+    /// 登录令牌有效期（小时），默认 24。
     pub token_ttl_hours: u64,
+    /// 是否启用本地模拟验证码校验，无需真实邮件或短信。
     pub mock_verify: bool,
+    /// 模拟验证码固定值，仅 `mock_verify` 为 true 时生效；生产环境不应开启。
     pub mock_code: String,
 }
 
@@ -254,8 +292,11 @@ impl Default for AuthConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AiConfig {
+    /// 是否启用智能助手相关能力。
     pub available: bool,
+    /// 单次对话允许连续调用工具的最大轮数，防止循环失控。
     pub max_tool_rounds: u32,
+    /// 发送给模型的近期历史消息条数。
     pub context_messages: u32,
 }
 
@@ -275,7 +316,9 @@ impl Default for AiConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PaymentConfig {
+    /// 支付模式，仅支持 `MOCK`、`WECHAT` 或 `ALIPAY`，大小写不敏感。
     pub mode: String,
+    /// 模拟支付服务地址；留空时使用内置本地模拟实现。
     pub mock_base_url: String,
 }
 
@@ -294,9 +337,13 @@ impl Default for PaymentConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LoggingConfig {
+    /// 日志级别，仅支持 `trace`、`debug`、`info`、`warn`、`error`，大小写不敏感。
     pub level: String,
+    /// 日志文件路径，相对工作目录或绝对路径，校验要求非空。
     pub file: String,
+    /// 日志文件保留天数，仅支持 0~3650，0 表示长期保留。
     pub retention_days: u64,
+    /// 单个日志文件大小上限（兆字节），仅支持 1~1024，超出时保留最近内容。
     pub max_size_mb: u64,
 }
 
@@ -349,9 +396,13 @@ impl LoggingConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FeaturesConfig {
+    /// 是否使用本地模拟邮件发送，不投递真实邮件。
     pub mock_email: bool,
+    /// 是否启用短信通知。
     pub sms_enabled: bool,
+    /// 是否启用新旧系统双跑结果比对。
     pub shadow_diff: bool,
+    /// 是否启用操作审计记录。
     pub audit_enabled: bool,
 }
 
@@ -526,8 +577,10 @@ impl AppConfig {
     /// 校验端口、枚举取值、密钥与连接地址是否符合业务要求。
     /// 校验会阻断启动的关键配置；错误文案指明分组与字段名，便于运维定位。
     pub fn validate(&self) -> Result<(), ConfigError> {
+        // ---- 端口与装配模式校验 ----
         self.validate_server_ports()?;
 
+        // ---- 数据库方言、缓存后端与支付模式校验 ----
         let dialect = self.database.dialect.trim().to_ascii_lowercase();
         if !matches!(dialect.as_str(), "postgres" | "mysql" | "sqlite") {
             return Err(ConfigError::Invalid(format!(
@@ -552,6 +605,7 @@ impl AppConfig {
             )));
         }
 
+        // ---- 签名密钥与连接地址非空校验 ----
         if self.auth.secret.trim().is_empty() {
             return Err(ConfigError::Invalid(
                 "[auth] secret 不能为空，请设置令牌签名密钥".into(),
@@ -570,6 +624,7 @@ impl AppConfig {
                 )));
             }
         }
+        // ---- 日志与多语言分组校验 ----
         self.logging.validate()?;
         self.i18n.validate()?;
         Ok(())

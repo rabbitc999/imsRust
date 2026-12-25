@@ -7,4 +7,5 @@ const sources = import.meta.glob('../../shared/templates/*.tmpl', {
   eager: true
 }) as Record<string, string>
 
+/** 管理端共享模板注册表：按名称渲染构建期嵌入的 .tmpl 模板，供导航外框与提示等页面复用。 */
 export const templates = createGlobRegistry(sources)

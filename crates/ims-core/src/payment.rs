@@ -581,6 +581,7 @@ impl PaymentService {
         if !is_valid_token(token) {
             return Err(ApiError::not_found("支付凭证不存在或已失效"));
         }
+        // ---- 查询待支付流水并核对有效期与订单一致性 ----
         let tx_meta = self.meta(PayTransaction::key())?;
         let mut q = Query::of(tx_meta);
         q.where_eq("idempotencyKey", SqlValue::Str(token.to_string()));
@@ -604,6 +605,7 @@ impl PaymentService {
         {
             return Err(ApiError::not_found("支付凭证不存在或已失效"));
         }
+        // ---- 读取收费项目并组装收银台展示信息 ----
         let product_id = text(&order, "productId").unwrap_or_default();
         let product = self.db.find_by_id(self.meta(PayProduct::key())?, &product_id).await?
             .ok_or_else(|| ApiError::not_found("收费项目不存在"))?;
@@ -700,6 +702,7 @@ impl PaymentService {
         let ip = ip.to_string();
         db.transaction(|tx| {
             Box::pin(async move {
+                // ---- 锁定订单并校验入口归属与待支付状态 ----
                 let order = lock_row(tx, order_meta, "id", SqlValue::Str(target.clone())).await?
                     .ok_or_else(|| ApiError::not_found("订单不存在"))?;
                 if text(&order, "portal").as_deref() != Some(portal_owned.as_str())
@@ -710,6 +713,7 @@ impl PaymentService {
                 if text(&order, "status").as_deref() != Some("PENDING") {
                     return Err(ApiError::conflict("当前订单状态不可取消"));
                 }
+                // ---- 更新订单状态并作废关联待支付流水 ----
                 handle.update(tx, order_meta, &target, &json_map(&[("status", "CANCELLED")])).await?;
                 let mut q = Query::of(tx_meta);
                 q.where_eq("orderId", SqlValue::Str(target.clone()));
@@ -720,6 +724,7 @@ impl PaymentService {
                         handle.update(tx, tx_meta, &id, &json_map(&[("status", "FAILED")])).await?;
                     }
                 }
+                // ---- 在同一事务内写审计并返回取消结果 ----
                 audit.record_tx(tx, None, "取消缴费订单", "支付订单", Some(&target),
                     &format!("账号：{}", account), 0, true, &ip).await;
                 Ok(json!({"id": target, "status": "CANCELLED"}))

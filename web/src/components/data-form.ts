@@ -37,11 +37,13 @@ function initialValue(field: SchemaField, row: RowData | null): FormValue {
 
 /** 按字段 type 生成下拉、多选、文本域、图片、密码、日期或数字控件；所有动态值经 esc 转义。 */
 function fieldHtml(field: SchemaField, value: FormValue, mode: 'create' | 'edit'): string {
+  // ---- 计算必填标记、宽度与字段标签 ----
   const name = esc(field.name)
   const required = field.required || (field.requiredOnCreate && mode === 'create')
   const wide = field.type === 'MULTI_SELECT' || field.type === 'IMAGE' || (field.maxLength ?? 0) > 120
   const options = Object.entries(field.options || {})
   const label = `<label>${esc(field.text)}${required ? '<span class="req">*</span>' : ''}</label>`
+  // ---- 按字段类型生成输入控件 ----
   let control = ''
   if (field.type === 'ENUM' || field.type === 'ASSOCIATION_ID') {
     control = `<select class="select" data-field="${name}">
@@ -79,6 +81,7 @@ function fieldHtml(field: SchemaField, value: FormValue, mode: 'create' | 'edit'
   } else {
     control = `<input class="input" data-field="${name}" value="${esc(typeof value === 'string' || typeof value === 'number' ? value : '')}" ${(field.maxLength ?? 0) > 0 ? `maxlength="${field.maxLength}"` : ''} />`
   }
+  // ---- 组装字段容器与错误提示位 ----
   return `<div class="field ${wide ? 'wide' : ''}" data-wrap="${name}">
     ${label}${control}<div class="err" data-error="${name}"></div>
   </div>`

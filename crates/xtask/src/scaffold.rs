@@ -22,48 +22,71 @@ use crate::grammar::{
 /// 命令行输入或数据库反向生成后共用的模型规格。
 #[derive(Debug, Clone)]
 pub struct ModelSpec {
+    /// 模型结构体名，采用大驼峰命名。
     pub struct_name: String,
+    /// 模型蛇形名称，用于文件名与路由路径。
     pub snake: String,
+    /// 模型的 `#[model(...)]` 属性集合。
     pub attrs: ModelAttrs,
+    /// 模型字段规格列表，按声明顺序生成。
     pub fields: Vec<FieldSpec>,
 }
 
 /// 单个字段规格：`#[field(...)]` 属性加上 Rust 字段名与类型。
 #[derive(Debug, Clone)]
 pub struct FieldSpec {
+    /// Rust 字段名，已避开关键字冲突。
     pub rust_name: String,
+    /// Rust 字段类型文本。
     pub rust_type: String,
+    /// 字段的 `#[field(...)]` 属性集合。
     pub attrs: FieldAttrs,
 }
 
 /// `new-model` 子命令参数。
 #[derive(Debug, Clone)]
 pub struct NewModelOptions {
+    /// 命令行传入的模型类名，可带或不带 `Model` 后缀。
     pub class_name: String,
+    /// 物理表名，需符合蛇形命名。
     pub table: String,
+    /// 模型中文显示名，省略时由表名推导。
     pub name: Option<String>,
+    /// 界面图标样式名。
     pub icon: Option<String>,
+    /// 列表展示用的记录标题模板。
     pub text: Option<String>,
+    /// 模型等级对应的查看权限。
     pub look: Option<String>,
+    /// 模型等级对应的编辑权限。
     pub edit: Option<String>,
+    /// 模型等级对应的删除权限。
     pub delete: Option<String>,
+    /// 命令行 `--field` 原始声明列表。
     pub fields: Vec<String>,
+    /// 输出根目录，省略时取工作区默认路径。
     pub out: Option<PathBuf>,
+    /// 是否覆盖已存在的生成文件。
     pub force: bool,
 }
 
 /// `from-db` 子命令参数。
 #[derive(Debug, Clone)]
 pub struct FromDbOptions {
+    /// 待反向建模的数据库表名。
     pub table: String,
+    /// 数据库连接串，省略时走默认来源解析。
     pub url: Option<String>,
+    /// 输出根目录，省略时取工作区默认路径。
     pub out: Option<PathBuf>,
+    /// 是否覆盖已存在的生成文件。
     pub force: bool,
 }
 
 /// 一次生成产出的一组文件（相对路径 → 内容）。
 #[derive(Debug, Clone)]
 pub struct RenderedFiles {
+    /// 相对输出根目录的文件路径到文件内容的映射。
     pub files: BTreeMap<PathBuf, String>,
 }
 
@@ -219,6 +242,7 @@ pub fn check_snake_ident(s: &str, what: &str) -> Result<()> {
 
 /// Rust 关键字集合；列名可以撞关键字，但 Rust 字段名需要加后缀或改写。
 fn is_rust_keyword(s: &str) -> bool {
+    // ---- 常用语句与类型关键字 ----
     matches!(
         s,
         "as" | "async"
@@ -239,6 +263,7 @@ fn is_rust_keyword(s: &str) -> bool {
             | "if"
             | "impl"
             | "in"
+            // ---- 保留字与严格关键字 ----
             | "let"
             | "loop"
             | "match"
@@ -277,7 +302,7 @@ pub fn strip_table_prefix(table: &str) -> String {
         .to_string()
 }
 
-/// snake_case → UpperCamel。
+/// 将下划线、连字符或空格分隔的蛇形名称转换为大驼峰形式。
 pub fn to_pascal_case(s: &str) -> String {
     let mut out = String::new();
     let mut cap = true;

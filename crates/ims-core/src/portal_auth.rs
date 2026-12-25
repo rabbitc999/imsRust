@@ -216,12 +216,14 @@ impl PortalAuthService {
         if account.is_empty() {
             return Err(ApiError::bad_request("请输入账号"));
         }
+        // ---- 入口与账号状态校验：不存在或状态不符统一失败 ----
         let row = self.find_by_account(portal, account).await?;
         let allowed = row.as_ref().is_some_and(|r| login_status_allowed(portal, &str_val(r, "status").unwrap_or_default()));
         let Some(row) = row.filter(|_| allowed) else {
             self.audit.record_async(None, "账号登录", "用户侧账号", None, &format!("{}登录失败", portal_label(portal)), 0, false, "-");
             return Err(ApiError::unauthorized("账号或密码不正确"));
         };
+        // ---- 密码摘要为空时签发首次设密凭证，不签发业务令牌 ----
         let uid = str_val(&row, "id").unwrap_or_default();
         let stored = str_val(&row, "passwordHash").unwrap_or_default();
         if stored.is_empty() {
@@ -240,6 +242,7 @@ impl PortalAuthService {
                 message: "该账号尚未设置密码，请先设置登录密码".to_string(),
             });
         }
+        // ---- 校验密码并在需要时静默升级摘要 ----
         if !PasswordHasher::matches(password, &stored) {
             self.audit.record_async(None, "账号登录", "用户侧账号", Some(&uid), &format!("{}登录失败", portal_label(portal)), 0, false, "-");
             return Err(ApiError::unauthorized("账号或密码不正确"));
@@ -251,6 +254,7 @@ impl PortalAuthService {
             self.db.update(&mut tx, self.account_meta()?, &uid, &body).await?;
             tx.commit().await.map_err(internal)?;
         }
+        // ---- 重建权限快照、签发业务令牌并记成功审计 ----
         let permissions = self.permissions_of(portal).await?;
         let user = self.snapshot(&row, portal, permissions);
         let token = self.tokens.issue_portal(&user.id, user.token_version, portal);
@@ -313,6 +317,7 @@ impl PortalAuthService {
                 .and_then(|row| str_val(&row, "id"))
                 .unwrap_or_default(),
         };
+        // ---- 按用途与邮箱检查发码冷却时间 ----
         let key = self.code_key(purpose, &email, portal);
         if let Some(existing) = self.kv_get(&key).await? {
             let record: CodeRecord = serde_json::from_str(&existing).unwrap_or_else(|_| CodeRecord {
@@ -324,6 +329,7 @@ impl PortalAuthService {
                 return Err(ApiError::bad_request("发送过于频繁，请稍后重试"));
             }
         }
+        // ---- 生成验证码并仅保存带盐摘要 ----
         let code = self.generate_code()?;
         let record = CodeRecord {
             purpose: purpose.as_str().to_string(),
@@ -336,12 +342,14 @@ impl PortalAuthService {
             expires_at: now_ts() + CODE_TTL_SECONDS,
             simulated: self.mock_enabled,
         };
+        // ---- 事务内保存验证码记录并写审计 ----
         let mut tx = self.db.begin().await?;
         self.kv_set(&mut tx, &key, &serde_json::to_string(&record).map_err(internal)?).await?;
         self.audit.record_tx(&mut tx, None, "发送邮箱验证码", "用户侧账号", Some(&uid),
             &format!("{} {} 发送验证码{}", portal_label(portal), purpose.as_str(), if self.mock_enabled { "（模拟）" } else { "" }),
             0, true, ip).await;
         tx.commit().await.map_err(internal)?;
+        // ---- 按模拟开关返回统一口径结果 ----
         if self.mock_enabled {
             Ok(json!({
                 "ok": true,
@@ -368,6 +376,7 @@ impl PortalAuthService {
         let portal = valid_portal(portal)?;
         let email = normalize_email(email)?;
         let uid = uid.unwrap_or("").trim().to_string();
+        // ---- 读取验证码并校验有效期、用途与归属 ----
         let key = self.code_key(purpose, &email, portal);
         let raw = self.kv_get(&key).await?.ok_or_else(|| ApiError::bad_request("验证码不正确或已失效"))?;
         let mut record: CodeRecord = serde_json::from_str(&raw).map_err(|_| ApiError::bad_request("验证码不正确或已失效"))?;
@@ -381,6 +390,7 @@ impl PortalAuthService {
                 &format!("{} {} 验证码失效", portal_label(portal), purpose.as_str()), 0, false, ip);
             return Err(ApiError::bad_request("验证码不正确或已失效"));
         }
+        // ---- 常量时间比对摘要，错误时累计尝试次数 ----
         let expected = code_digest(&self.pepper, purpose, &email, portal, &uid, code.trim());
         if !constant_time_eq(&record.digest, &expected) {
             record.attempts += 1;
@@ -395,6 +405,7 @@ impl PortalAuthService {
             tx.commit().await.map_err(internal)?;
             return Err(ApiError::bad_request("验证码不正确或已失效"));
         }
+        // ---- 通过后作废验证码并在同一事务签发一次性确认凭证 ----
         let confirm = OnceRecord {
             kind: "confirm".to_string(),
             purpose: purpose.as_str().to_string(),
@@ -838,6 +849,7 @@ impl PortalAuthService {
     ) -> Result<Value, ApiError> {
         let meta = self.portal_meta()?;
         let mut row = Map::new();
+        // ---- 校验入口编号、名称并收集白名单字段 ----
         if let Some(code) = body.get("code").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
             if code.len() > 32 || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
                 return Err(ApiError::bad_request("入口编号需为 3–32 位字母、数字、下划线或连字符"));
@@ -859,6 +871,7 @@ impl PortalAuthService {
         if let Some(sort) = body.get("sortNo").and_then(|v| v.as_i64()) {
             row.insert("sortNo".into(), json!(i32::try_from(sort).unwrap_or(i32::MAX)));
         }
+        // ---- 事务内按新增或修改分支写入入口 ----
         let mut tx = self.db.begin().await?;
         let target = match id.filter(|s| !s.trim().is_empty()) {
             Some(existing) => {
@@ -876,6 +889,7 @@ impl PortalAuthService {
                 self.db.insert(&mut tx, meta, &row).await?
             }
         };
+        // ---- 写入维护审计、提交事务并回读入口配置 ----
         self.audit.record_tx(&mut tx, Some(admin), "维护用户侧入口", "用户侧入口", Some(&target), "保存入口配置成功", 0, true, ip).await;
         tx.commit().await.map_err(internal)?;
         self.admin_get_portal(&target).await
@@ -1532,12 +1546,14 @@ fn sha256_hex(input: &[u8]) -> String {
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
     ];
     let bit_len = (input.len() as u64).wrapping_mul(8);
+    // ---- 填充消息至 64 字节整块并追加原始比特长度 ----
     let mut padded = input.to_vec();
     padded.push(0x80);
     while padded.len() % 64 != 56 {
         padded.push(0);
     }
     padded.extend_from_slice(&bit_len.to_be_bytes());
+    // ---- 逐块拆分为大端字并扩展出 64 轮消息字 ----
     for chunk in padded.as_chunks::<64>().0 {
         let mut w = [0u32; 64];
         for (i, word) in w.iter_mut().enumerate().take(16) {
@@ -1549,6 +1565,7 @@ fn sha256_hex(input: &[u8]) -> String {
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
             w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
         }
+        // ---- 64 轮主循环压缩当前块 ----
         let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
             (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
         for i in 0..64 {
@@ -1567,6 +1584,7 @@ fn sha256_hex(input: &[u8]) -> String {
             b = a;
             a = t1.wrapping_add(t2);
         }
+        // ---- 将压缩结果累加到哈希状态 ----
         h[0] = h[0].wrapping_add(a);
         h[1] = h[1].wrapping_add(b);
         h[2] = h[2].wrapping_add(c);
@@ -1576,6 +1594,7 @@ fn sha256_hex(input: &[u8]) -> String {
         h[6] = h[6].wrapping_add(g);
         h[7] = h[7].wrapping_add(hh);
     }
+    // ---- 输出 32 字节摘要的十六进制表示 ----
     let mut digest = [0u8; 32];
     for (i, word) in h.iter().enumerate() {
         digest[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());

@@ -622,12 +622,14 @@ impl PortalAiEngine {
         context::roll_summary(state, context::SUMMARY_STEP, context::SUMMARY_LIMIT);
         *session.context.lock() = state.clone();
         *session.last_turn_at.lock() = Some(chrono::Local::now());
+        // ---- 审计记录累积 ----
         let mut all_audit = session.audit.lock();
         for item in &turn_audit {
             all_audit.push(item.clone());
         }
         let archive_audit = all_audit.clone();
         drop(all_audit);
+        // ---- 对话归档保存 ----
         if let Some(id) = conversation_id {
             let archive = json!({
                 "version": 1,
@@ -645,6 +647,7 @@ impl PortalAiEngine {
                 session_key, id, archive, visible_messages.to_vec(), title,
             );
         }
+        // ---- 轮次响应组装 ----
         json!({
             "reply": reply,
             "tools": tools.iter().map(|t| Value::String(t.name.clone())).collect::<Vec<_>>(),

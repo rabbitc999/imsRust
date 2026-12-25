@@ -13,8 +13,10 @@ use std::sync::Arc;
 /// 管理端登录请求体；字段缺省时为空字符串，由认证服务统一校验。
 #[derive(Debug, Deserialize)]
 pub struct LoginRequest {
+    /// 管理端登录账号，缺省为空串，由认证服务校验。
     #[serde(default)]
     pub username: String,
+    /// 登录密码，缺省为空串，由认证服务校验且不回显细节。
     #[serde(default)]
     pub password: String,
 }
@@ -22,8 +24,10 @@ pub struct LoginRequest {
 /// 管理端改密请求体；驼峰字段映射为旧密码与新密码。
 #[derive(Debug, Deserialize)]
 pub struct PasswordRequest {
+    /// 当前密码，用于校验原密码是否正确。
     #[serde(default, rename = "oldPassword")]
     pub old_password: String,
+    /// 新密码，强度校验与令牌版本递增在认证服务中完成。
     #[serde(default, rename = "newPassword")]
     pub new_password: String,
 }

@@ -17,7 +17,9 @@ const BATCH_ROWS: usize = 200;
 /// 导入参数。
 #[derive(Debug, Clone)]
 pub struct ImportSeedOptions {
+    /// 目标数据库连接串，缺省时取运行配置中的数据库地址。
     pub url: Option<String>,
+    /// 种子数据文件路径，缺省时使用仓库内的演示种子文件。
     pub file: Option<PathBuf>,
 }
 

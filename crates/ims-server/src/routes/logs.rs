@@ -13,8 +13,11 @@ use std::sync::Arc;
 /// 运行日志查询参数：级别下限、关键字与期望行数，行数上限由服务端截断。
 #[derive(Debug, Default, Deserialize)]
 pub struct LogQuery {
+    /// 级别下限，支持 trace/debug/info/warn/error 与 all，缺省为全部。
     pub level: Option<String>,
+    /// 行内匹配关键字，最长取 100 个字符。
     pub keyword: Option<String>,
+    /// 期望返回行数，缺省 100，服务端限制在 1~500。
     pub limit: Option<usize>,
 }
 

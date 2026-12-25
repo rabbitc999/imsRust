@@ -39,6 +39,7 @@ impl Harness {
             .ok()?;
         parsed.set_path(&format!("/{}", db_name));
         let db = Db::connect(parsed.as_ref()).await.ok()?;
+        // ---- 核心服务初始化 ----
         let services = Arc::new(
             AppServices::init(
                 db,
@@ -52,6 +53,7 @@ impl Harness {
             .await
             .ok()?,
         );
+        // ---- 临时静态资源准备 ----
         let dir = std::env::temp_dir().join(format!("ims-portal-merge-{}", uuid::Uuid::new_v4().simple()));
         let teacher_dir = dir.join("teacher");
         let student_dir = dir.join("student");
@@ -65,6 +67,7 @@ impl Harness {
         std::fs::write(student_dir.join("index.html"), "student-static-marker").ok()?;
         std::fs::write(student_dir.join("assets/app.css"), "student-asset-marker").ok()?;
 
+        // ---- 合并模式配置与多端路由装配 ----
         let mut config = AppConfig::default();
         config.server.merge_mode = "all".into();
         let i18n_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../i18n");
@@ -128,6 +131,7 @@ impl Drop for Harness {
 async fn merged_portal_shows_choice_page_and_keeps_admin_isolated() {
     let Some(h) = Harness::new().await else { return };
 
+    // ---- 身份选择页内容断言 ----
     for path in ["/", "/choose"] {
         let (status, html) = h.get(&h.merged, path).await;
         assert_eq!(status, StatusCode::OK);
@@ -139,6 +143,7 @@ async fn merged_portal_shows_choice_page_and_keeps_admin_isolated() {
         assert!(!html.contains("管理端"));
     }
 
+    // ---- 健康检查与用户侧字典 ----
     let (status, body) = h.get(&h.merged, "/api/health").await;
     assert_eq!(status, StatusCode::OK);
     let health: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
@@ -154,6 +159,7 @@ async fn merged_portal_shows_choice_page_and_keeps_admin_isolated() {
     let student_strings: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
     assert_eq!(student_strings["portal.enter_student"], "进入学生系统");
 
+    // ---- 管理端路径隔离 ----
     for admin_path in [
         "/api/auth/login",
         "/api/admin/dissertation/stats",
@@ -164,6 +170,7 @@ async fn merged_portal_shows_choice_page_and_keeps_admin_isolated() {
         assert_eq!(status, StatusCode::NOT_FOUND, "管理端接口不得出现在用户端端口：{}", admin_path);
     }
 
+    // ---- 静态资源挂载与未登录门禁 ----
     let (status, html) = h.get(&h.merged, "/teacher/").await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("teacher-static-marker"));
@@ -210,6 +217,7 @@ async fn separated_portals_serve_direct_pages_without_choice_screen() {
 async fn all_merged_shows_role_selection_and_keeps_three_identity_sets_separate() {
     let Some(h) = Harness::new().await else { return };
 
+    // ---- 三端身份选择页断言 ----
     let (status, html) = h.get(&h.all, "/").await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("请选择登录身份"));
@@ -219,6 +227,7 @@ async fn all_merged_shows_role_selection_and_keeps_three_identity_sets_separate(
     assert!(html.contains("href=\"/teacher/\""));
     assert!(html.contains("href=\"/student/\""));
 
+    // ---- 三端静态资源与健康检查 ----
     let (status, admin_html) = h.get(&h.all, "/admin/").await;
     assert_eq!(status, StatusCode::OK);
     assert!(admin_html.contains("admin-static-marker"));
@@ -237,6 +246,7 @@ async fn all_merged_shows_role_selection_and_keeps_three_identity_sets_separate(
     assert_eq!(status, StatusCode::OK);
     assert!(health.contains("\"status\":\"ok\""));
 
+    // ---- 字典下发与未登录门禁 ----
     for path in ["/api/teacher/strings", "/api/student/strings", "/api/strings"] {
         let (status, _) = h.get(&h.all, path).await;
         assert_eq!(status, StatusCode::OK, "合并入口应提供本端字典：{}", path);
@@ -246,6 +256,7 @@ async fn all_merged_shows_role_selection_and_keeps_three_identity_sets_separate(
         assert_eq!(status, StatusCode::UNAUTHORIZED, "未登录访问身份信息应拒绝：{}", path);
     }
 
+    // ---- 注册入口侧别隔离 ----
     // 学生注册接口仅挂在学生侧，管理员与教师侧均无注册路由。
     let response = h
         .all

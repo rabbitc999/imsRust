@@ -40,6 +40,7 @@ impl Harness {
             .ok()?;
         parsed.set_path(&format!("/{}", db_name));
         let db = Db::connect(parsed.as_ref()).await.ok()?;
+        // ---- 服务初始化与基础数据写入 ----
         let services = Arc::new(
             AppServices::init(
                 db.clone(),
@@ -66,6 +67,7 @@ impl Harness {
             .execute(&p).await.ok()?;
         sqlx::query("INSERT INTO sys_portal_user (id, portal_id, account, password_hash, name, gender, cohort, status, email, email_verified, profile_id, department_id, token_version, created_at) VALUES ('u1','00000000-0000-4000-8000-000000000001','2242151202',NULL,'学生甲','男',2026,'STUDYING','s1@example.com',false,'s1','d1',0,'2026-01-01 00:00:00'),('u2','00000000-0000-4000-8000-000000000002','T20260001',NULL,'出题教师','男',2026,'ACTIVE','t1@example.com',false,'t1','d1',0,'2026-01-01 00:00:00'),('u3','00000000-0000-4000-8000-000000000001','2242151203',NULL,'学生乙','女',2026,'STUDYING','s2@example.com',false,'s2','d1',0,'2026-01-01 00:00:00'),('u4','00000000-0000-4000-8000-000000000002','T20260002',NULL,'分享教师','女',2026,'ACTIVE','t2@example.com',false,'t2','d1',0,'2026-01-01 00:00:00')")
             .execute(&p).await.ok()?;
+        // ---- 应用状态与三端路由装配 ----
         let state = Arc::new(AppState {
             services,
             ai: None,
@@ -153,6 +155,7 @@ async fn forced_submit_direct_score_remote_defense_windows_cohort_weights_and_as
     assert_eq!(status, StatusCode::OK, "管理端登录失败：{admin_login}");
     let admin = admin_login["token"].as_str().expect("管理端应返回令牌").to_string();
 
+    // ---- 超时强制提交 ----
     // 限时试卷超时后强制提交当前答案，不再拒绝交卷。
     let (status, timed) = h.req(&h.teacher, Method::POST, "/api/teacher/exam/papers", Some(json!({
         "title": "限时测验", "enabled": true, "audience": "ALL", "timeLimitMinutes": 1,
@@ -179,6 +182,7 @@ async fn forced_submit_direct_score_remote_defense_windows_cohort_weights_and_as
     assert_eq!(forced["forcedSubmit"], true);
     assert_eq!(forced["totalScore"], "0");
 
+    // ---- 不出卷直接评分 ----
     // 教师不出卷直接给满分或零分，并同步写入考试标注成绩。
     let (status, direct_paper) = h.req(&h.teacher, Method::POST, "/api/teacher/exam/papers", Some(json!({
         "title": "不出卷评价", "enabled": true, "audience": "ADVISED", "showAnswerAfterSubmit": false,
@@ -195,6 +199,7 @@ async fn forced_submit_direct_score_remote_defense_windows_cohort_weights_and_as
     assert_eq!(status, StatusCode::OK);
     assert_eq!(score["score"]["examScore"], "100.0");
 
+    // ---- 远程答辩与成绩写入 ----
     // 远程答辩：仅指定学生可见，答辩老师依据得分判定通过并写入答辩成绩。
     let (status, remote) = h.req(&h.teacher, Method::POST, "/api/teacher/exam/papers", Some(json!({
         "title": "远程答辩卷", "enabled": true, "audience": "ADVISED", "examMode": "REMOTE_DEFENSE",
@@ -224,6 +229,7 @@ async fn forced_submit_direct_score_remote_defense_windows_cohort_weights_and_as
     assert_eq!(review["defenseResult"], "PASSED");
     assert_eq!(review["defenseScoreWritten"], true);
 
+    // ---- 评分窗口门禁 ----
     // 评分窗口关闭时教师不能录入成绩。
     let (status, cfg) = h.req(&h.admin, Method::PUT, "/api/admin/dissertation/config", Some(json!({
         "windows": {"ADVISOR_REVIEW": {"startAt": "2099-01-01 00:00:00", "endAt": "2099-12-31 23:59:59"}}
@@ -238,6 +244,7 @@ async fn forced_submit_direct_score_remote_defense_windows_cohort_weights_and_as
     })), Some(&admin)).await;
     assert_eq!(status, StatusCode::OK);
 
+    // ---- 届别比例配置、锁定与重算 ----
     // 不同届别分数比例不同；已结束届别不可修改；计分按所属届别权重生效。
     let (status, cw) = h.req(&h.admin, Method::POST, "/api/admin/dissertation/cohort-weights", Some(json!({
         "cohort": 2026, "thesisWeight": 0.5, "defenseWeight": 0.5, "examWeight": 0.0
@@ -274,6 +281,7 @@ async fn forced_submit_direct_score_remote_defense_windows_cohort_weights_and_as
     assert_eq!(status, StatusCode::OK, "按新比例重算成绩失败：{saved2}");
     assert_eq!(saved2["score"]["comprehensiveScore"], "86.0");
 
+    // ---- 管理员师生分配与名额配置 ----
     // 管理员师生分配：指导老师与答辩老师不得为同一人，默认名额可配置。
     let (status, _) = h.req(&h.admin, Method::PUT, "/api/admin/dissertation/config", Some(json!({
         "advisorCapacity": 20, "defenseCapacity": 15

@@ -100,6 +100,7 @@ pub async fn cancel(
 /// 取消对话请求体，`runId` 标识待中断的运行实例。
 #[derive(Debug, Deserialize)]
 pub struct CancelRequest {
+    /// 待取消的运行编号，缺省时为空串并由业务层处理。
     #[serde(default, rename = "runId")]
     pub run_id: String,
 }
@@ -151,6 +152,7 @@ pub async fn rename_conversation(
 /// 会话重命名请求体。
 #[derive(Debug, Deserialize)]
 pub struct ConversationTitle {
+    /// 会话新标题，缺省为空串，由业务层校验长度与内容。
     #[serde(default)]
     pub title: String,
 }
@@ -232,6 +234,7 @@ pub async fn set_module(
 /// 模块开关请求体，`enabled` 必须显式给出布尔值。
 #[derive(Debug, Deserialize)]
 pub struct ModuleInput {
+    /// 模块开关状态，必须显式传布尔值，缺失时接口直接拒绝。
     #[serde(default)]
     pub enabled: Option<bool>,
 }

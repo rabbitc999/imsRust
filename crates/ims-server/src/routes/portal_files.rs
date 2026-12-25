@@ -26,6 +26,7 @@ pub async fn student_categories() -> ApiResult<Json<Value>> {
 /// 文件列表查询参数，`category` 为可选分类编码。
 #[derive(Debug, Deserialize)]
 pub struct ListParams {
+    /// 可选文件分类编码，缺省列出当前登录用户可见的全部文件。
     #[serde(default, rename = "category")]
     pub category: Option<String>,
 }
@@ -42,6 +43,7 @@ pub async fn student_list(
 /// 上传文件查询参数，`category` 指定文件分类。
 #[derive(Debug, Deserialize)]
 pub struct UploadParams {
+    /// 上传文件分类编码，学生端缺省为毕业论文分类。
     #[serde(default, rename = "category")]
     pub category: Option<String>,
 }

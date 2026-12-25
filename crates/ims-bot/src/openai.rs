@@ -101,6 +101,7 @@ pub fn extract_last_user_input(body: &Value) -> Result<UserInput, ApiError> {
     };
     let mut texts = Vec::new();
     let mut images = Vec::new();
+    // ---- 内容块与内嵌图片解析 ----
     match last.get("content").unwrap_or(&Value::Null) {
         Value::String(s) => texts.push(s.clone()),
         Value::Array(parts) => {
@@ -130,6 +131,7 @@ pub fn extract_last_user_input(body: &Value) -> Result<UserInput, ApiError> {
         }
         _ => {}
     }
+    // ---- 用户输入组装 ----
     Ok(UserInput {
         text: texts.join("\n").trim().to_string(),
         images,
@@ -321,6 +323,7 @@ pub fn ndjson_to_sse_lines(
         }
         let event: Value = serde_json::from_str(trimmed)
             .map_err(|_| ApiError::internal("对话事件解析失败"))?;
+        // ---- 文本与错误事件分派 ----
         match event.get("type").and_then(Value::as_str).unwrap_or_default() {
             "assistant" | "text" => {
                 let text = event.get("text").and_then(Value::as_str).unwrap_or_default();
@@ -348,11 +351,13 @@ pub fn ndjson_to_sse_lines(
             _ => {}
         }
     }
+    // ---- 空回复兜底与结束帧 ----
     if lines.is_empty() {
         lines.push(sse_data_line(&stream_chunk(
             id, created, model, Some(""), None, None,
         ))?);
     }
+    // ---- 用量估算与结束标记 ----
     let prompt_tokens = estimate_tokens(prompt);
     let completion_tokens = estimate_tokens(&reply);
     let usage = json!({
@@ -479,9 +484,11 @@ mod tests {
             r#"{"type":"done"}"#.to_string(),
         ];
         let lines = ndjson_to_sse_lines(&events, "chatcmpl-2", 1700000001, "gpt-4o", "你好").unwrap();
+        // ---- 事件行数量与结束标记断言 ----
         assert_eq!(lines.len(), 4);
         assert!(lines[0].starts_with("data: {"));
         assert_eq!(lines[3], SSE_DONE);
+        // ---- 内容分片与停止帧断言 ----
         let first: Value = serde_json::from_str(lines[0].trim_start_matches("data: ")).unwrap();
         assert_eq!(first["object"], "chat.completion.chunk");
         assert_eq!(first["choices"][0]["delta"]["content"], "您好");

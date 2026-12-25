@@ -24,21 +24,32 @@ pub const DEFAULT_DATABASE_URL: &str = "postgres://postgres:postgres@127.0.0.1:5
 /// 从 `information_schema` 读到的单列描述。
 #[derive(Debug, Clone)]
 pub struct DbColumn {
+    /// 列名，用于映射为 Rust 字段名与 `#[field(column = ...)]`。
     pub name: String,
+    /// 数据库类型名，按映射规则转换为 `FieldType` 与 `RustType`。
     pub data_type: String,
+    /// 字符型列的最大长度，用于生成必填字段的长度校验；非字符型为空。
     pub character_maximum_length: Option<i32>,
+    /// 是否允许为空，取反后用于生成 `not_null` 属性。
     pub is_nullable: bool,
+    /// 是否属于主键，主键列映射为 `MODEL_ID` 字段。
     pub is_pk: bool,
+    /// 外键指向的表名，用于生成 `by_model` 关联提示；无外键时为空。
     pub fk_table: Option<String>,
+    /// 列注释，用于提取中文显示名；未写注释时为空。
     pub comment: Option<String>,
+    /// 列在表中的顺序号，决定生成字段的 `order` 与输出次序。
     pub ordinal: i32,
 }
 
 /// 从 `information_schema` 读到的表描述。
 #[derive(Debug, Clone)]
 pub struct DbTable {
+    /// 表名，校验为蛇形命名后用于生成模型声明。
     pub table: String,
+    /// 表注释，用于提取模型中文名；未写注释时为空。
     pub comment: Option<String>,
+    /// 按列顺序排列的列描述集合。
     pub columns: Vec<DbColumn>,
 }
 

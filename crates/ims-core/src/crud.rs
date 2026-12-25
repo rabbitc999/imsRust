@@ -32,10 +32,15 @@ const MAX_PAGE_SIZE: i64 = 200;
 /// 分页响应，与旧版 `PageResult` 字段一致。
 #[derive(Debug, Serialize)]
 pub struct PageResult {
+    /// 当前页经权限、数据范围与字段可见性处理后的行数据。
     pub rows: Vec<Value>,
+    /// 当前数据范围下满足条件的总行数，用于前端分页。
     pub total: i64,
+    /// 当前页码，从 1 开始。
     pub page: i64,
+    /// 每页条数，受单页上限约束。
     pub size: i64,
+    /// 总页数，由总行数与每页条数向上取整得到。
     pub pages: i64,
 }
 
@@ -777,6 +782,7 @@ impl CrudService {
         let mut out = Map::new();
         out.insert("id".into(), Value::String(meta.id_value(row).unwrap_or_default()));
         out.insert("_display".into(), Value::String(meta.display(row)));
+        // ---- 按字段权限过滤并转换展示值 ----
         for field in meta.fields {
             if !self.meta.can_read_field(user, field) || field.ty == FieldType::ModelId {
                 continue;
@@ -810,6 +816,7 @@ impl CrudService {
                 }
             }
         }
+        // ---- 用户模型补充角色主键集合 ----
         if meta.key == "user" {
             let ids = self.role_ids_of(meta.id_value(row).as_deref().unwrap_or("")).await?;
             out.insert("roleIds".into(), Value::Array(ids.into_iter().map(Value::String).collect()));

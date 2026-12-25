@@ -209,11 +209,13 @@ impl ExamService {
     pub async fn teacher_papers(&self, user: &PortalUser) -> Result<Value, ApiError> {
         require_portal(user, "teacher")?;
         let teacher_id = user.profile_id.clone();
+        // ---- 加载试卷、分享、作答、试题与教师姓名基础数据 ----
         let all = self.load_papers(None).await?;
         let shares = self.load_shares(None).await?;
         let attempts = self.load_attempts(None).await?;
         let questions = self.load_questions(None, false).await?;
         let teacher_names = self.name_map("disTeacher", "name").await;
+        // ---- 按试卷汇总题数、作答得分与分享数 ----
         let mut q_by_paper: BTreeMap<String, usize> = BTreeMap::new();
         for q in &questions {
             *q_by_paper.entry(text_of_obj(q, "paperId")).or_default() += 1;
@@ -228,6 +230,7 @@ impl ExamService {
         for share in &shares {
             *s_by_paper.entry(text(share, "paperId")).or_default() += 1;
         }
+        // ---- 按教师访问权限筛选并补全试卷展示字段 ----
         let list = all
             .iter()
             .filter(|p| {
@@ -251,6 +254,7 @@ impl ExamService {
                 row
             })
             .collect::<Vec<_>>();
+        // ---- 汇总本人出题试卷的占比并生成超额警告 ----
         let total_ratio = all
             .iter()
             .filter(|p| text(p, "ownerTeacherId") == teacher_id && bool_col(p, "useForFinalScore", false))
@@ -406,6 +410,7 @@ impl ExamService {
         require_portal(user, "teacher")?;
         let teacher_id = text(body, "teacherId");
         let can_edit = bool_col(body, "canEdit", false);
+        // ---- 出题教师归属与接收教师校验 ----
         let paper = self.find_paper(paper_id).await?;
         if text(&paper, "ownerTeacherId") != user.profile_id {
             return Err(ApiError::forbidden("只有出题教师可以分享试卷"));
@@ -416,6 +421,7 @@ impl ExamService {
         if self.db.find_by_id(self.meta("disTeacher")?, &teacher_id).await?.is_none() {
             return Err(ApiError::not_found("接收分享的教师不存在"));
         }
+        // ---- 事务内更新已有分享或新建分享记录 ----
         let shares = self.load_shares(Some(paper_id)).await?;
         let share_meta = self.meta("disExamShare")?;
         let mut tx = self.db.begin().await?;
@@ -437,11 +443,13 @@ impl ExamService {
             self.db.insert(&mut tx, share_meta, &row).await?;
             sid
         };
+        // ---- 写入分享审计并提交事务 ----
         self.audit
             .record_tx(&mut tx, Some(&audit_user(user)), "分享试卷", "考试试卷", Some(&share_id),
                 &format!("试卷：{}，接收教师：{}，允许编辑：{}", paper_id, teacher_id, can_edit), 0, true, ip)
             .await;
         tx.commit().await.map_err(commit_err)?;
+        // ---- 补全接收教师姓名并组装结果 ----
         let names = self.name_map("disTeacher", "name").await;
         Ok(json!({
             "id": share_id,
@@ -489,6 +497,7 @@ impl ExamService {
         if !paper_id.is_empty() {
             self.teacher_paper_access_or_err(&user.profile_id, paper_id).await?;
         }
+        // ---- 仅加载所带学生在该试卷下的答卷 ----
         let student_ids = self.advised_student_ids(&user.profile_id).await?;
         let attempts = self.load_attempts(if paper_id.is_empty() { None } else { Some(paper_id) }).await?
             .into_iter()
@@ -497,6 +506,7 @@ impl ExamService {
         let students = self.name_map("disStudent", "name").await;
         let papers = self.load_papers(None).await?;
         let answers = self.load_answers(&attempts).await?;
+        // ---- 提取答卷对应的作答明细供人工评分参考 ----
         let attempt_ids: BTreeSet<String> = attempts.iter().map(|r| text(r, "id")).collect();
         let details = answers
             .iter()
@@ -512,6 +522,7 @@ impl ExamService {
                 })
             })
             .collect::<Vec<_>>();
+        // ---- 组装答卷列表并补全试卷名、学生名与主观题答案 ----
         let rows = attempts
             .iter()
             .map(|a| {
@@ -553,6 +564,7 @@ impl ExamService {
         if answer_id.is_empty() || score < Decimal::ZERO {
             return Err(ApiError::bad_request("请填写有效的评分"));
         }
+        // ---- 作答、试题类型、分值上限与所带学生归属校验 ----
         let a_meta = self.meta("disExamAnswer")?;
         let answer = self.db.find_by_id(a_meta, &answer_id).await?
             .ok_or_else(|| ApiError::not_found("作答明细不存在"))?;
@@ -573,10 +585,12 @@ impl ExamService {
         if !self.advised_student_ids(&user.profile_id).await?.contains(&text(&attempt, "studentId")) {
             return Err(ApiError::forbidden("只能评阅所带学生的答卷"));
         }
+        // ---- 事务内写入主观题得分 ----
         let mut tx = self.db.begin().await?;
         let mut row = Map::new();
         row.insert("score".into(), Value::String(score.to_string()));
         self.db.update(&mut tx, a_meta, &answer_id, &row).await?;
+        // ---- 汇总该答卷全部作答明细并回写总分 ----
         let mut aq = Query::of(a_meta);
         aq.where_eq("attemptId", SqlValue::Str(attempt_id.clone()));
         let all_answers = self.db.select_all_on(&mut tx, &aq).await?;
@@ -584,6 +598,7 @@ impl ExamService {
         let mut arow = Map::new();
         arow.insert("totalScore".into(), Value::String(total.round_dp(1).to_string()));
         self.db.update(&mut tx, self.meta("disExamAttempt")?, &attempt_id, &arow).await?;
+        // ---- 写入评分审计并提交事务 ----
         self.audit
             .record_tx(&mut tx, Some(&audit_user(user)), "主观题评分", "考试试卷", Some(&answer_id),
                 &format!("得分：{}，答卷总分：{}", score, total.round_dp(1)), 0, true, ip)
@@ -601,6 +616,7 @@ impl ExamService {
         require_portal(user, "teacher")?;
         let student_ids = self.advised_student_ids(&user.profile_id).await?;
         let shares = self.load_shares(None).await?;
+        // ---- 按教师访问权限与最终评分开关筛选试卷 ----
         let papers = self.load_papers(None).await?
             .into_iter()
             .filter(|p| {
@@ -609,6 +625,7 @@ impl ExamService {
             })
             .filter(|p| paper_id.is_empty() || text(p, "id") == paper_id)
             .collect::<Vec<_>>();
+        // ---- 加载所带学生答卷并按试卷得分生成评分清单 ----
         let attempts = self.load_attempts(None).await?
             .into_iter()
             .filter(|a| student_ids.contains(&text(a, "studentId")))
@@ -619,6 +636,7 @@ impl ExamService {
             .into_iter()
             .filter(|m| m["useForFinalScore"] == true)
             .collect::<Vec<_>>();
+        // ---- 补入不出卷直评分记录 ----
         for direct in directs {
             let pid = text(&direct, "paperId");
             let sid = text(&direct, "studentId");
@@ -884,8 +902,10 @@ impl ExamService {
         if !paper_id.is_empty() {
             self.teacher_paper_access_or_err(&user.profile_id, paper_id).await?;
         }
+        // ---- 加载所带学生名单与试卷字典 ----
         let student_ids = self.advised_student_ids(&user.profile_id).await?;
         let papers = self.load_papers(None).await?;
+        // ---- 筛选最终评分或远程答辩试卷下的答卷 ----
         let attempts = self.load_attempts(if paper_id.is_empty() { None } else { Some(paper_id) }).await?
             .into_iter()
             .filter(|a| student_ids.contains(&text(a, "studentId")))
@@ -895,6 +915,7 @@ impl ExamService {
                 })
             })
             .collect::<Vec<_>>();
+        // ---- 归一化百分制得分并组装答辩判定清单 ----
         let students = self.name_map("disStudent", "name").await;
         let rows = attempts.iter().map(|a| {
             let sid = text(a, "studentId");
@@ -1059,6 +1080,7 @@ impl ExamService {
     ) -> Result<Value, ApiError> {
         require_portal(user, "student")?;
         let paper = self.student_visible_paper(&user.profile_id, paper_id).await?;
+        // ---- 查找本人答卷，首次打开未交卷试卷时建立计时会话 ----
         let mine = self.load_attempts_by_student(&user.profile_id).await?
             .into_iter()
             .find(|a| text(a, "paperId") == paper_id);
@@ -1068,6 +1090,7 @@ impl ExamService {
         } else {
             String::new()
         };
+        // ---- 按交卷后查看答案开关过滤试题与作答明细 ----
         let questions = self.load_questions(Some(paper_id), true).await?;
         let show_answers = mine.is_some() && bool_col(&paper, "showAnswerAfterSubmit", false);
         let safe_questions: Vec<Value> = questions
@@ -1078,6 +1101,7 @@ impl ExamService {
             Some(attempt) if show_answers => Value::Array(self.student_answer_details(attempt, &questions).await),
             _ => Value::Null,
         };
+        // ---- 组装试卷详情、限时状态与作答结果 ----
         Ok(json!({
             "paper": json!({
                 "id": text(&paper, "id"),
@@ -1490,6 +1514,7 @@ impl ExamService {
             return Err(ApiError::bad_request("试卷编号不能为空"));
         }
         let paper = self.find_paper(id).await?;
+        // ---- 出题教师归属与无作答记录校验 ----
         if let Some(tid) = teacher_id {
             if text(&paper, "ownerTeacherId") != tid {
                 return Err(ApiError::forbidden("只有出题教师可以删除试卷"));
@@ -1498,8 +1523,10 @@ impl ExamService {
         if !self.load_attempts(Some(id)).await?.is_empty() {
             return Err(ApiError::conflict("该试卷已有作答记录，不能删除，可改为关闭开放"));
         }
+        // ---- 收集待删除试题编号 ----
         let questions = self.load_questions(Some(id), false).await?;
         let qids: Vec<String> = questions.iter().map(|q| text_of_obj(q, "id")).collect();
+        // ---- 事务内依次删除选项、试题、分享与试卷 ----
         let mut tx = self.db.begin().await?;
         let opt_meta = self.meta("disExamOption")?;
         if !qids.is_empty() {
@@ -1515,6 +1542,7 @@ impl ExamService {
         del_shares.where_eq("paperId", SqlValue::Str(id.to_string()));
         self.db.execute_on(&mut tx, &del_shares.build_delete()).await?;
         self.db.delete_by_id(&mut tx, self.meta("disExamPaper")?, id).await?;
+        // ---- 按管理端或教师端写入审计并提交事务 ----
         if let Some(user) = admin {
             self.audit
                 .record_tx(&mut tx, Some(user), "删除试卷", "考试试卷", Some(id), "删除未作答试卷", 0, true, ip)
@@ -2012,6 +2040,7 @@ impl ExamService {
         students: &BTreeMap<String, String>,
     ) -> Vec<Value> {
         let mut rows = Vec::new();
+        // ---- 遍历答卷并按试卷满分归一化为百分制 ----
         for attempt in attempts {
             let pid = text(attempt, "paperId");
             let Some(paper) = papers.iter().find(|p| text(p, "id") == pid) else { continue };
@@ -2024,6 +2053,7 @@ impl ExamService {
             } else {
                 Decimal::ZERO
             };
+            // ---- 读取占比、补考折算与直评分并计算贡献分 ----
             let sid = text(attempt, "studentId");
             let ratio = decimal_of(paper, "scoreRatio").unwrap_or(Decimal::from(100));
             let retake_ratio = decimal_of(paper, "retakeRatio").unwrap_or(Decimal::ONE);
@@ -2033,6 +2063,7 @@ impl ExamService {
             let effective = direct_score.unwrap_or(normalized);
             let contribution = ((ratio / Decimal::from(100)) * effective * retake_ratio)
                 .round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
+            // ---- 汇总最终评分清单行 ----
             rows.push(json!({
                 "paperId": pid,
                 "paperTitle": text(paper, "title"),

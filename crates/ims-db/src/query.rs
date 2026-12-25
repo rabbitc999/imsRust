@@ -17,7 +17,9 @@ pub const MAIN_ALIAS: &str = "t_";
 /// 一条完整的 SQL 语句与按占位符顺序排列的参数。
 #[derive(Debug, Clone)]
 pub struct SqlStatement {
+    /// 已按方言转义标识符并生成占位符的 SQL 文本，不含业务值字面量。
     pub sql: String,
+    /// 与 `sql` 中占位符顺序一一对应的绑定参数；PostgreSQL 用 `$n`，MySQL/SQLite 用 `?`。
     pub params: Vec<SqlValue>,
 }
 
@@ -25,7 +27,9 @@ pub struct SqlStatement {
 #[derive(Debug, Clone)]
 pub struct Condition {
     pub column: &'static str,
+    /// 比较运算符，决定 `value` 是作为普通标量还是集合参数绑定。
     pub op: OperatorType,
+    /// 条件右侧值，一律通过参数占位符绑定，不拼入 SQL 文本。
     pub value: SqlValue,
 }
 
@@ -33,6 +37,7 @@ pub struct Condition {
 #[derive(Debug, Clone)]
 pub struct OrderBy {
     pub column: &'static str,
+    /// true 生成 `DESC`，false 生成 `ASC`；布尔值直接拼入 SQL，不作为参数绑定。
     pub desc: bool,
 }
 
@@ -46,12 +51,18 @@ pub struct Query<'a> {
     pub meta: &'a ModelMeta,
     /// 本查询使用的 SQL 方言，`Query::of` 默认 PostgreSQL。
     pub dialect: Dialect,
+    /// WHERE 过滤条件列表，各条件以 AND 连接，值均走参数绑定。
     pub conditions: Vec<Condition>,
+    /// ORDER BY 排序项列表，按声明顺序生成，聚合列仅按列名引用。
     pub orders: Vec<OrderBy>,
+    /// 最大返回行数，以 `SqlValue::Long` 参数绑定；为 `None` 时不生成 LIMIT。
     pub limit: Option<i64>,
+    /// 跳过的行数，以 `SqlValue::Long` 参数绑定；SQLite 无 LIMIT 时补 `LIMIT -1`。
     pub offset: Option<i64>,
     pub extra_selects: Vec<(String, String, RustType)>,
+    /// 由调用方基于元数据与当前方言构造的 JOIN 片段，原样拼入 SQL，不得含用户输入。
     pub joins: Vec<String>,
+    /// 由调用方基于元数据与当前方言构造的 GROUP BY 列名片段，不参与参数绑定。
     pub group_by: Vec<String>,
 }
 

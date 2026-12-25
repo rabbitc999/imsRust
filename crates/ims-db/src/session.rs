@@ -21,10 +21,15 @@ pub type Tx<'a> = sqlx::Transaction<'a, Postgres>;
 
 /// 分页结果，页码从 1 开始，无数据时总页数为 0。
 pub struct PageResult {
+    /// 当前页数据行，键为 Rust 字段名，由 `t_<column>` 列别名还原而来。
     pub rows: Vec<Map<String, Value>>,
+    /// 满足条件的总行数。
     pub total: i64,
+    /// 当前页码，从 1 开始。
     pub page: i64,
+    /// 每页条数。
     pub size: i64,
+    /// 总页数，`total` 为 0 时为 0。
     pub pages: i64,
 }
 

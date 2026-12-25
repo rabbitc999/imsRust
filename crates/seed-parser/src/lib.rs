@@ -23,8 +23,11 @@ pub enum SeedValue {
 pub struct SeedInsert {
     /// `line` 记录 INSERT 起始行号，便于导入失败时定位原始 SQL。
     pub table: String,
+    /// INSERT 语句声明的列名清单，与 `values` 按顺序一一对应。
     pub columns: Vec<String>,
+    /// 与 `columns` 顺序对应的字面量列表，导入时逐项绑定为参数。
     pub values: Vec<SeedValue>,
+    /// INSERT 语句在原始 SQL 中的起始行号，便于导入失败时定位。
     pub line: usize,
 }
 

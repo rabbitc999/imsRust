@@ -46,6 +46,7 @@ pub async fn upload(
 /// 上传查询参数，`chatPrivate` 决定文件是否仅能通过鉴权下载接口访问。
 #[derive(Debug, serde::Deserialize)]
 pub struct QueryParams {
+    /// 为 true 时标记为私有文件，仅能通过鉴权下载接口访问。
     #[serde(default, rename = "chatPrivate")]
     pub chat_private: bool,
 }

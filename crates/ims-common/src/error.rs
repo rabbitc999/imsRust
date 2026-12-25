@@ -41,7 +41,9 @@ impl Status {
 #[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct ApiError {
+    /// 对应的 HTTP 状态码枚举，决定响应体中的数字 status。
     pub status: Status,
+    /// 面向用户的错误提示；为空时由 [`ApiError::body`] 按状态码补默认原因。
     pub message: String,
 }
 
@@ -116,7 +118,9 @@ fn default_reason(status: Status) -> &'static str {
 /// 统一错误响应体。
 #[derive(Debug, Serialize)]
 pub struct ErrorBody {
+    /// 序列化输出的错误提示，非空。
     pub message: String,
+    /// 序列化输出的 HTTP 状态码数字值，由 [`Status::code`] 转换而来。
     pub status: u16,
 }
 

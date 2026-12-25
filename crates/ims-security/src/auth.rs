@@ -34,7 +34,9 @@ pub struct AuthService {
 
 /// 登录结果：令牌与当次权限快照。
 pub struct AuthResult {
+    /// 本次登录签发的无状态签名令牌。
     pub token: String,
+    /// 登录时从库重建的当前用户权限快照。
     pub user: LoginUser,
 }
 
@@ -126,6 +128,7 @@ impl AuthService {
         let links = self.db.select_all(&role_query).await?;
         let role_ids: Vec<String> = links.iter().filter_map(|r| text(r, "roleId")).collect();
 
+        // ---- 角色汇总：等级取最大值，数据范围取最宽档，权限点取并集 ----
         let mut level = i32::MIN;
         let mut scope = DataScope::SELF;
         let mut permissions = BTreeSet::new();
@@ -160,6 +163,7 @@ impl AuthService {
         if level == i32::MIN {
             level = 0;
         }
+        // ---- 结果组装：按等级判定管理员并带上令牌失效版本 ----
         let version = int_val(row, "tokenVersion").unwrap_or(0);
         let is_admin = level >= ims_common::ModelPermission::ADMIN.level();
         Ok(LoginUser {

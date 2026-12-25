@@ -21,8 +21,10 @@ use std::sync::Arc;
 /// 下单请求：客户端只提供收费项目编码与关联业务编号，归属与金额一律忽略。
 #[derive(Debug, Deserialize)]
 pub struct CreateOrderRequest {
+    /// 收费项目编码，金额与归属由支付服务按该编码从服务端读取。
     #[serde(default, rename = "productCode", alias = "product_code")]
     pub product_code: String,
+    /// 关联业务编号，仅用于登记订单来源，不决定归属与金额。
     #[serde(default, rename = "bizRefId", alias = "biz_ref_id")]
     pub biz_ref_id: String,
 }
@@ -30,8 +32,10 @@ pub struct CreateOrderRequest {
 /// 分页查询参数。
 #[derive(Debug, Deserialize)]
 pub struct PageQuery {
+    /// 页码，缺省由支付服务按首页处理。
     #[serde(default)]
     pub page: Option<i64>,
+    /// 每页条数，服务端限制在 1~100。
     #[serde(default)]
     pub size: Option<i64>,
 }
@@ -39,10 +43,13 @@ pub struct PageQuery {
 /// 管理端订单查询参数。
 #[derive(Debug, Deserialize)]
 pub struct AdminOrderQuery {
+    /// 页码，缺省由支付服务按首页处理。
     #[serde(default)]
     pub page: Option<i64>,
+    /// 每页条数，服务端限制在 1~100。
     #[serde(default)]
     pub size: Option<i64>,
+    /// 订单状态筛选，缺省不过滤。
     #[serde(default)]
     pub status: Option<String>,
 }
@@ -50,6 +57,7 @@ pub struct AdminOrderQuery {
 /// 模拟收银台结果页参数。
 #[derive(Debug, Deserialize)]
 pub struct MockResultQuery {
+    /// 结果提示类型：`success` 或 `failed` 显示结果面板，其余显示操作按钮。
     #[serde(default)]
     pub result: Option<String>,
 }

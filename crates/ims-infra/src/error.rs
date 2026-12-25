@@ -5,6 +5,7 @@ use std::fmt;
 /// 基础设施层错误，消息统一使用中文文案，便于在接口与健康检查中直接展示。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InfraError {
+    /// 面向日志与健康检查的中文错误说明。
     pub message: String,
 }
 

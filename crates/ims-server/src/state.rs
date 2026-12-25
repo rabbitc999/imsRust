@@ -22,9 +22,13 @@ use std::sync::Arc;
 
 /// 全局共享状态。
 pub struct AppState {
+    /// 业务服务集合，集中承载认证、模型增删改查与示例系统逻辑。
     pub services: Arc<AppServices>,
+    /// 管理端智能助手引擎；未部署时为 `None`。
     pub ai: Option<Arc<AiEngine>>,
+    /// 机器人与外部通道网关；未部署时为 `None`，同时决定灰度比对是否启用。
     pub bot: Option<Arc<BotGateway>>,
+    /// 用户侧智能助手引擎；与管理端会话和工具集隔离，未部署时为 `None`。
     pub portal_ai: Option<Arc<PortalAiEngine>>,
     /// 管理端静态页面目录。
     pub static_dir: PathBuf,

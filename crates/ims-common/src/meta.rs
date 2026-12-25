@@ -252,9 +252,12 @@ impl SqlFunction {
 #[derive(Debug, Clone, Copy)]
 #[derive(Default)]
 pub struct Validator {
+    /// 是否必填，对应模型声明中的非空校验。
     pub not_null: bool,
     pub not_null_msg: Option<&'static str>,
+    /// 数值或长度下限，未声明时为 0。
     pub min: i32,
+    /// 数值或长度上限；`max_length` 仅在大于 0 且小于 `i32::MAX` 时视为有限长度。
     pub max: i32,
     pub length_msg: Option<&'static str>,
     pub pattern: Option<&'static str>,
@@ -268,12 +271,19 @@ pub struct FieldDef {
     pub name: &'static str,
     pub column: &'static str,
     pub text: &'static str,
+    /// 字段语义类型，决定是否落库、前端控件渲染与查询参与方式。
     pub ty: FieldType,
+    /// 字段在表单与列表 schema 中的排序号，按升序输出。
     pub order: i32,
+    /// 是否为固定字段；固定字段即使有编辑权限也不可编辑。
     pub fixed: bool,
+    /// 是否在 schema 中可见；不可见字段不会下发给前端。
     pub visible: bool,
+    /// 查看权限等级，用户等级达到该值且字段可见时才可读取。
     pub look_perm: ModelPermission,
+    /// 编辑权限等级，需为落库列且非固定字段才可写入。
     pub edit_perm: ModelPermission,
+    /// 对应 Rust 值的承载类型，用于 JSON 反序列化与 SQL 参数绑定。
     pub rust: RustType,
     /// 关联模型 key（`by_model`），仅关联字段。
     pub by_model: Option<&'static str>,
@@ -283,6 +293,7 @@ pub struct FieldDef {
     pub function: Option<SqlFunction>,
     /// 聚合时是否借子表外键关联。
     pub use_related_fk: bool,
+    /// 字段级非空、范围与正则校验规则。
     pub validator: Validator,
 }
 
@@ -316,8 +327,11 @@ pub struct ModelMeta {
     pub table: &'static str,
     pub icon: &'static str,
     pub display: &'static str,
+    /// 模型级查看权限等级，用户等级不足时需持有 `model:{key}:view` 权限。
     pub look: ModelPermission,
+    /// 模型级编辑权限等级，用户等级不足时需持有 `model:{key}:edit` 权限。
     pub edit: ModelPermission,
+    /// 模型级删除权限等级，用户等级不足时需持有 `model:{key}:delete` 权限。
     pub delete: ModelPermission,
     pub view_key: Option<&'static str>,
     pub edit_key: Option<&'static str>,

@@ -163,6 +163,7 @@ pub fn record_visible_event(messages: &mut Vec<Value>, event: &Value) {
                 messages.push(json!({ "role": "assistant", "text": text }));
             }
         }
+        // ---- 思考文本回填到最近一次请求 ----
         "thinking" => {
             if let Some(text) = event.get("text").and_then(Value::as_str) {
                 for i in (0..messages.len()).rev() {
@@ -177,6 +178,7 @@ pub fn record_visible_event(messages: &mut Vec<Value>, event: &Value) {
                 messages.push(json!({ "role": "assistant", "thinking": text }));
             }
         }
+        // ---- 工具附件成功结果筛选与下载路径补全 ----
         "tool" => {
             let Some(audit) = event.get("audit") else { return };
             let name = audit.get("name").and_then(Value::as_str).unwrap_or("");

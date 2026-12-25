@@ -29,14 +29,18 @@ pub struct EventEnvelope {
     pub event_type: String,
     /// 事件发生时间，格式 `%Y-%m-%d %H:%M:%S`。
     pub occurred_at: String,
+    /// 事件载荷，内容为可序列化为 JSON 的业务数据。
     pub payload: Value,
 }
 
 /// 消息总线健康检查信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BusHealth {
+    /// 消息总线后端名称，如 `memory` 或 `rabbitmq`。
     pub backend: &'static str,
+    /// 后端是否就绪；RabbitMQ 连接断开时为 false。
     pub ready: bool,
+    /// 面向健康检查接口的中文状态说明，连接串中密码已脱敏。
     pub detail: String,
 }
 
@@ -109,13 +113,19 @@ impl MessageBus for InMemoryBus {
 /// RabbitMQ 连接与拓扑配置。
 #[derive(Debug, Clone)]
 pub struct RabbitMqConfig {
+    /// AMQP 连接地址，包含主机、端口与虚拟主机；错误文案中的密码会被脱敏。
     pub url: String,
+    /// 交换机名称，声明为持久交换机。
     pub exchange: String,
+    /// 交换机类型，支持 `topic`、`direct` 或 `fanout`。
     pub exchange_type: String,
+    /// 队列名称，声明为持久队列并绑定到交换机。
     pub queue: String,
     /// 队列绑定路由键：topic 通常为 `#`，direct 可设为具体事件类型，fanout 忽略此项。
     pub routing_key: String,
+    /// 单次预取消息条数，大于 0 时通过 `basic_qos` 生效。
     pub prefetch: u16,
+    /// 是否开启发布确认，开启后等待 broker 的确认结果。
     pub publisher_confirms: bool,
 }
 
@@ -276,11 +286,11 @@ impl RabbitMqBus {
     }
 
     /// 启动后台消费者，按到达顺序调用 `handler` 并确认消息；调用立即返回。
-    // ---- 后台消费者 ----
     pub async fn consume<F>(&self, mut handler: F) -> Result<(), InfraError>
     where
         F: FnMut(EventEnvelope) -> BoxFuture<'static, ()> + Send + 'static,
     {
+        // ---- 检查 Tokio 运行时并创建消费通道 ----
         tokio::runtime::Handle::try_current()
             .map_err(|_| InfraError::new("启动 RabbitMQ 消费者需要处于 Tokio 运行时中"))?;
 
@@ -310,6 +320,7 @@ impl RabbitMqBus {
                 ))
             })?;
 
+        // ---- 后台消费者：反序列化、派发与确认 ----
         tokio::spawn(async move {
             while let Some(delivery) = consumer.next().await {
                 match delivery {
@@ -346,6 +357,7 @@ impl RabbitMqBus {
 impl MessageBus for RabbitMqBus {
     /// 序列化事件信封并发布；开启 publisher confirms 时 NACK 视为失败。
     async fn publish(&self, event: EventEnvelope) -> Result<(), InfraError> {
+        // ---- 计算路由键并序列化事件信封 ----
         let routing_key = if matches!(self.exchange_kind, ExchangeKind::Fanout) {
             ""
         } else {
@@ -358,6 +370,7 @@ impl MessageBus for RabbitMqBus {
             .with_message_id(event.event_id.clone().into())
             .with_delivery_mode(2);
 
+        // ---- 投递到交换机并等待发布确认 ----
         let confirm = self
             .publish_channel
             .basic_publish(
@@ -374,6 +387,7 @@ impl MessageBus for RabbitMqBus {
                     event.event_type, err
                 ))
             })?;
+        // ---- 处理确认结果并记录最近错误 ----
         let confirmation = confirm
             .await
             .map_err(|err| self.record_error(format!("RabbitMQ 等待发布确认失败：{}", err)))?;

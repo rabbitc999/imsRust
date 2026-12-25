@@ -15,8 +15,11 @@ use tracing::warn;
 /// 缓存健康检查信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CacheHealth {
+    /// 缓存后端名称，如 `memory` 或 `redis`。
     pub backend: &'static str,
+    /// 后端是否可用；Redis 探测失败回退内存缓存时，由内存实现返回自身健康状态。
     pub ready: bool,
+    /// 面向健康检查接口的中文状态说明。
     pub detail: String,
 }
 
@@ -450,6 +453,7 @@ fn build_redis_cache(
     // 真正的 ConnectionManager 在应用运行时中惰性创建，以保证自动重连任务存活。
     let client = cache.client.clone();
     let probe = std::thread::spawn(move || {
+        // ---- 在探测线程创建临时单线程运行时 ----
         let runtime = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -463,6 +467,7 @@ fn build_redis_cache(
             }
         };
         runtime.block_on(async move {
+            // ---- 建立连接管理器并发送短超时 PING ----
             let config = ConnectionManagerConfig::new()
                 .set_connection_timeout(Duration::from_millis(1200))
                 .set_response_timeout(Duration::from_secs(2))
@@ -489,6 +494,7 @@ fn build_redis_cache(
             }
         })
     });
+    // ---- 汇总探测结果并决定是否回退 ----
     probe
         .join()
         .unwrap_or_else(|_| Err(InfraError::new("Redis 连通性探测线程异常退出")))?;

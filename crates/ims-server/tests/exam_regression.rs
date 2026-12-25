@@ -39,6 +39,7 @@ impl Harness {
             .ok()?;
         parsed.set_path(&format!("/{}", db_name));
         let db = Db::connect(parsed.as_ref()).await.ok()?;
+        // ---- 服务初始化与基础数据写入 ----
         let services = Arc::new(
             AppServices::init(
                 db.clone(),
@@ -65,6 +66,7 @@ impl Harness {
             .execute(&p).await.ok()?;
         sqlx::query("INSERT INTO sys_portal_user (id, portal_id, account, password_hash, name, gender, cohort, status, email, email_verified, profile_id, department_id, token_version, created_at) VALUES ('u1','00000000-0000-4000-8000-000000000001','2242151202',NULL,'学生甲','男',2026,'STUDYING','s1@example.com',false,'s1','d1',0,'2026-01-01 00:00:00'),('u2','00000000-0000-4000-8000-000000000002','T20260001',NULL,'出题教师','男',2026,'ACTIVE','t1@example.com',false,'t1','d1',0,'2026-01-01 00:00:00'),('u3','00000000-0000-4000-8000-000000000001','2242151203',NULL,'学生乙','女',2026,'STUDYING','s2@example.com',false,'s2','d1',0,'2026-01-01 00:00:00'),('u4','00000000-0000-4000-8000-000000000002','T20260002',NULL,'分享教师','女',2026,'ACTIVE','t2@example.com',false,'t2','d1',0,'2026-01-01 00:00:00')")
             .execute(&p).await.ok()?;
+        // ---- 应用状态与三端路由装配 ----
         let state = Arc::new(AppState {
             services,
             ai: None,
@@ -148,6 +150,7 @@ async fn teacher_authoring_sharing_answer_visibility_and_final_marking_work_end_
     let teacher1 = h.portal_token("teacher", "T20260001", "t1@example.com").await;
     let teacher2 = h.portal_token("teacher", "T20260002", "t2@example.com").await;
 
+    // ---- 试卷创建与题型配置 ----
     // 出题教师创建「交卷后查看答案 + 用于最终评分标注」的试卷。
     let (status, paper) = h.req(&h.teacher, Method::POST, "/api/teacher/exam/papers", Some(json!({
         "title": "毕业论文基础知识测验", "description": "允许空答", "passScore": 10,
@@ -180,6 +183,7 @@ async fn teacher_authoring_sharing_answer_visibility_and_final_marking_work_end_
     assert_eq!(status, StatusCode::OK, "新增主观题失败：{q3}");
     let q3_id = q3["id"].as_str().expect("应返回试题编号").to_string();
 
+    // ---- 分享前隔离与分享授权 ----
     // 分享前：另一位教师无权查看题目，其学生也看不到试卷。
     let (status, _) = h.req(&h.teacher, Method::GET, &format!("/api/teacher/exam/papers/{}/questions", pid), None, Some(&teacher2)).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
@@ -203,6 +207,7 @@ async fn teacher_authoring_sharing_answer_visibility_and_final_marking_work_end_
     assert_eq!(status, StatusCode::OK);
     assert_eq!(s2_papers["papers"].as_array().expect("试卷列表应为数组").len(), 1);
 
+    // ---- 交卷前答案屏蔽 ----
     // 学生交卷前绝不能看到答案与正确选项。
     let (status, form) = h.req(&h.student, Method::GET, &format!("/api/student/exam/papers/{}", pid), None, Some(&student1)).await;
     assert_eq!(status, StatusCode::OK);
@@ -217,6 +222,7 @@ async fn teacher_authoring_sharing_answer_visibility_and_final_marking_work_end_
         }
     }
 
+    // ---- 空答提交与交卷后答案可见 ----
     // 允许空答直接提交：客观题得 0 分，该试卷交卷后可查看答案。
     let (status, blank) = h.req(&h.student, Method::POST, &format!("/api/student/exam/papers/{}/submit", pid), Some(json!({"answers": []})), Some(&student1)).await;
     assert_eq!(status, StatusCode::OK, "空答提交失败：{blank}");
@@ -233,6 +239,7 @@ async fn teacher_authoring_sharing_answer_visibility_and_final_marking_work_end_
     let (status, _) = h.req(&h.student, Method::POST, &format!("/api/student/exam/papers/{}/submit", pid), Some(json!({"answers": []})), Some(&student1)).await;
     assert_eq!(status, StatusCode::CONFLICT);
 
+    // ---- 交卷后隐藏答案的试卷口径 ----
     // 第二类试卷：交卷后不展示答案。
     let (status, hidden) = h.req(&h.teacher, Method::POST, "/api/teacher/exam/papers", Some(json!({
         "title": "闭卷自测", "passScore": 0, "enabled": true, "audience": "ALL",
@@ -267,6 +274,7 @@ async fn teacher_authoring_sharing_answer_visibility_and_final_marking_work_end_
     assert!(hidden_after["questions"][0].get("standardAnswer").is_none());
     assert!(hidden_after["questions"][0]["options"][0].get("isCorrect").is_none());
 
+    // ---- 主观题评阅与最终评分标注 ----
     // 学生乙作答简答题与单选，教师评阅主观题后总分更新。
     let (status, s2_form) = h.req(&h.student, Method::GET, &format!("/api/student/exam/papers/{}", pid), None, Some(&student2)).await;
     assert_eq!(status, StatusCode::OK);
@@ -304,6 +312,7 @@ async fn teacher_authoring_sharing_answer_visibility_and_final_marking_work_end_
     let (status, _) = h.req(&h.teacher, Method::POST, "/api/teacher/exam/final-marks/annotate", Some(json!({"paperId": hidden_id})), Some(&teacher1)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
+    // ---- 撤销分享与跨端口令牌隔离 ----
     // 撤销分享后，分享教师与其学生均失去权限。
     let (status, _) = h.req(&h.teacher, Method::DELETE, &format!("/api/teacher/exam/papers/{}/shares/t2", pid), None, Some(&teacher1)).await;
     assert_eq!(status, StatusCode::OK);

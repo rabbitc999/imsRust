@@ -39,9 +39,11 @@ pub async fn status(
     State(state): State<Arc<AppState>>,
     AuthUser(_user): AuthUser,
 ) -> ApiResult<Json<Value>> {
+    // ---- 健康检查：只读探测缓存与消息通道，异常降级为连接异常提示 ----
     let cache = state.cache.health().await;
     let bus = state.bus.health().await;
     let config = &state.config;
+    // ---- 结果汇总：输出数据库方言、页面模板可用性与关键功能开关，不含凭据 ----
     Ok(Json(json!({
         "cache": {
             "enabled": config.cache.enabled,

@@ -2720,6 +2720,7 @@ impl DissertationService {
             .iter()
             .map(|p| text_of(p, "id").to_string())
             .collect();
+        // ---- 查询可见论文的过程记录 ----
         let meta = self.meta("disProgress")?;
         let mut q = Query::of(meta);
         q.in_values(
@@ -2728,6 +2729,7 @@ impl DissertationService {
         );
         q.limit = Some(MAX_SCAN);
         let rows = self.db.select_all(&q).await?;
+        // ---- 按提交状态、节点截止与在读学籍统计逾期数量 ----
         let mut count = 0i64;
         for row in rows {
             if !matches!(text_of(&row, "status"), STATUS_SUBMITTED | STATUS_PENDING) {

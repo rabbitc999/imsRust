@@ -27,16 +27,20 @@ pub struct LogGuard {
 /// 日志查询结果，供管理端接口序列化。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogReadResult {
+    /// 满足筛选条件并按上限截断后返回的最新日志行。
     pub lines: Vec<String>,
     /// 满足筛选条件的总行数（未截断前）。
     pub total: usize,
+    /// 本次读取使用的配置日志文件路径。
     pub file: String,
 }
 
 /// 单轮日志清理统计。
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CleanupStats {
+    /// 本轮删除的过期滚动归档文件数。
     pub removed: usize,
+    /// 本轮按大小上限裁剪的日志文件数。
     pub trimmed: usize,
 }
 
