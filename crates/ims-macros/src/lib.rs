@@ -6,6 +6,19 @@
 //! 数据在运行期以 JSON 承载，因此结构体字段本身不存储数据，只负责声明字段
 //! 的语义类型、列名、显示名、权限与校验规则。
 
+// 生产构建禁止直接 panic 与解包，宏解析失败一律转为编译期错误；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 use proc_macro::TokenStream;
 use quote::{format_ident, quote};
 use syn::parse::Parser;
@@ -34,7 +47,10 @@ pub fn model(_args: TokenStream, input: TokenStream) -> TokenStream {
 
     let mut field_defs = Vec::new();
     for field in fields.iter() {
-        field_defs.push(build_field_def(&name_ident, field, &opts));
+        match build_field_def(&name_ident, field, &opts) {
+            Ok(def) => field_defs.push(def),
+            Err(err) => return err.to_compile_error().into(),
+        }
     }
 
     // ---- 生成静态 ModelMeta 与 Model 实现 ----
@@ -66,6 +82,7 @@ pub fn model(_args: TokenStream, input: TokenStream) -> TokenStream {
                 #(#field_defs),*
             ];
 
+            /// 由 #[model] 生成的编译期模型元数据，供注册表与结构同步读取。
             pub static #meta_static: ::ims_common::meta::ModelMeta = ::ims_common::meta::ModelMeta {
                 key: #key,
                 name: #name,
@@ -81,7 +98,9 @@ pub fn model(_args: TokenStream, input: TokenStream) -> TokenStream {
                 fields: #fields_static,
             };
 
+            /// 由 #[model] 生成的元数据访问实现，结构体本身不承载业务数据。
             impl ::ims_common::meta::Model for #name_ident {
+                /// 返回该模型的静态元数据引用。
                 fn meta() -> &'static ::ims_common::meta::ModelMeta {
                     &#meta_static
                 }
@@ -104,8 +123,17 @@ pub fn model(_args: TokenStream, input: TokenStream) -> TokenStream {
 
 // ---- 字段元数据生成 ----
 /// 解析 `#[field(...)]` 上的字段级属性，生成一个 `FieldDef` 字面量。
-fn build_field_def(owner: &Ident, field: &Field, model: &ModelOpts) -> proc_macro2::TokenStream {
-    let field_name = field.ident.clone().expect("模型字段必须有名字");
+///
+/// 元组结构体字段没有名字，无法对应元数据中的字段名，这里返回编译期错误而不是中断宏展开。
+fn build_field_def(
+    owner: &Ident,
+    field: &Field,
+    model: &ModelOpts,
+) -> syn::Result<proc_macro2::TokenStream> {
+    let field_name = field
+        .ident
+        .clone()
+        .ok_or_else(|| syn::Error::new_spanned(field, "#[model] 只能标注具名字段的结构体"))?;
     let name_str = field_name.to_string().trim_start_matches("r#").to_string();
 
     let mut o = FieldOpts::default();
@@ -143,7 +171,7 @@ fn build_field_def(owner: &Ident, field: &Field, model: &ModelOpts) -> proc_macr
     let pattern_msg = opt_str(&o.pattern_msg);
 
     let _ = owner;
-    quote! {
+    Ok(quote! {
         ::ims_common::meta::FieldDef {
             name: #name_str,
             column: #column,
@@ -169,7 +197,7 @@ fn build_field_def(owner: &Ident, field: &Field, model: &ModelOpts) -> proc_macr
                 pattern_msg: #pattern_msg,
             },
         }
-    }
+    })
 }
 
 // ---- 显式 kind 优先，缺省按 Rust 类型推断 ----
@@ -570,7 +598,6 @@ fn parse_field_args(attrs: &[Attribute], o: &mut FieldOpts) {
     }
 }
 
-/// 取 `= IDENT` 形式的标识符参数（用于 `kind`、`by_model`、权限等级等）。
 /// 取 `= IDENT` 形式的标识符参数（用于 `kind`、`by_model`、权限等级等）。
 fn ident_arg(meta: syn::meta::ParseNestedMeta) -> syn::Result<String> {
     let lit = meta.value()?;

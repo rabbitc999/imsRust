@@ -3,6 +3,19 @@
 //! 本层只依赖 `ims-db` 与 `ims-common`，不认识具体业务模型；
 //! 认证所需的表元数据由启动装配从模型注册表注入。
 
+// 生产构建禁止直接 panic 与解包，要求转为中文业务错误或兜底值；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 /// 认证、权限快照重建与令牌失效管理。
 pub mod auth;
 /// 管理端与用户侧登录身份类型。

@@ -2,6 +2,19 @@
 //!
 //! 本层不认识 HTTP，所有对外路由由 `ims-server` 装配；依赖方向严格向下。
 
+// 生产构建禁止直接 panic 与解包，要求转为中文业务错误或兜底值；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 /// 关联选项与外键可选范围校验，业务表下拉与保存校验共用同一口径。
 pub mod association;
 /// 操作审计写入与脱敏，与业务写入共用同一事务句柄，失败不掩盖主错误。

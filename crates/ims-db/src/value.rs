@@ -132,6 +132,7 @@ impl SqlValue {
                     .unwrap_or_else(|| Value::String(v.to_string())),
                 _ => Value::String(self.as_text()),
             },
+            // ---- 小数统一转字符串，避免 JSON 浮点造成精度损失 ----
             RustType::Decimal => {
                 let d = match self {
                     Self::Decimal(v) => *v,
@@ -148,6 +149,7 @@ impl SqlValue {
                 Self::Long(v) => Value::Bool(*v != 0),
                 _ => Value::String(self.as_text()),
             },
+            // ---- 日期与时间按固定格式输出 ----
             RustType::Date => match self {
                 Self::Date(v) => Value::String(v.format("%Y-%m-%d").to_string()),
                 Self::DateTime(v) => Value::String(v.format("%Y-%m-%d").to_string()),
@@ -158,6 +160,7 @@ impl SqlValue {
                 Self::Date(v) => Value::String(format!("{} 00:00:00", v.format("%Y-%m-%d"))),
                 _ => Value::String(self.as_text()),
             },
+            // ---- 二进制内容按 Base64 输出 ----
             RustType::Bytes => match self {
                 Self::Bytes(v) => Value::String(
                     base64::engine::general_purpose::STANDARD.encode(v),

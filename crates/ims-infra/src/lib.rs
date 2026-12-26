@@ -2,6 +2,19 @@
 //!
 //! 未开启外部中间件时，所有功能均由内存实现承担，本地开发与测试无需安装 Redis / RabbitMQ。
 
+// 生产构建禁止直接 panic 与解包，要求转为中文业务错误或兜底值；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 /// 缓存抽象：可选 Redis 实现与零外部依赖的内存实现。
 pub mod cache;
 /// 基础设施层统一错误类型。

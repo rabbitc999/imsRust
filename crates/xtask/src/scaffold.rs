@@ -533,9 +533,8 @@ pub fn render_model_source(spec: &ModelSpec) -> String {
 }
 
 /// 按固定顺序输出字段属性，保证生成结果稳定可 diff。
-/// 按固定顺序输出字段属性，保证生成结果稳定可 diff。
 fn render_field_attrs(fa: &FieldAttrs) -> String {
-    // ---- 固定顺序输出非零与可选属性 ----
+    // ---- 固定顺序输出标识、类型与权限属性 ----
     let mut items = Vec::new();
     if let Some(v) = &fa.column {
         items.push(format!("column = \"{}\"", escape_rust_str(v)));
@@ -576,6 +575,7 @@ fn render_field_attrs(fa: &FieldAttrs) -> String {
     if fa.use_related_fk {
         items.push("use_related_fk".to_string());
     }
+    // ---- 输出非空约束、长度与文本提示属性 ----
     if fa.not_null {
         items.push("not_null".to_string());
     }
@@ -618,8 +618,10 @@ use serde_json::{{Map, Value}};
 use crate::hooks::{{HookContext, HookRegistry, ModelHook}};
 
 // ---- 钩子实现 ----
+/// 模型业务钩子：在写事务内补充校验，不另行开启数据库事务。
 pub struct {}Hook;
 
+/// 模型钩子的具体实现，注册后由写操作在同一事务句柄内回调。
 #[async_trait]
 impl ModelHook for {}Hook {{
     fn key(&self) -> &'static str {{
@@ -642,6 +644,7 @@ impl ModelHook for {}Hook {{
     // 其余默认空实现可直接覆写：after_create、before_update、after_update、after_delete。
 }}
 
+// ---- 注册入口 ----
 /// 单一注册入口；由 `hooks/mod.rs` 在装配期调用。
 pub fn register(registry: &mut HookRegistry) {{
     registry.register(std::sync::Arc::new({}Hook));
@@ -669,9 +672,13 @@ pub fn render_enum_source(enum_name: &str) -> String {
 
 // ---- 枚举选项 ----
 // 常量名入库、中文名用于界面展示；请按业务补齐选项，不要使用技术词作展示名。
+
+/// 枚举选项占位类型，按业务补齐 `OPTIONS` 后可并入 `enums.rs`。
 pub struct {};
 
+/// 枚举选项声明入口，供模型宏生成下拉选项元数据。
 impl {} {{
+    /// 枚举选项列表：第一列为入库常量，第二列为界面展示名。
     pub const OPTIONS: &'static [(&'static str, &'static str)] = &[
         ("TODO_OPTION", "待补充"),
     ];

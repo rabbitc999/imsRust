@@ -12,6 +12,19 @@
 //! `load` 与 `load_default` 只负责读取与解析文件，不会自动应用环境变量或执行校验，
 //! 从而便于调用方自行决定覆盖与校验时机；`apply_env_overrides` 幂等，重复调用无副作用。
 
+// 生产构建禁止直接 panic 与解包，要求转为中文业务错误或兜底值；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use thiserror::Error;

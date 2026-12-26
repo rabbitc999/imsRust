@@ -5,6 +5,19 @@
 //! 数字、NULL、true、false。所有表名与列名仅允许字母、数字与下划线，
 //! 结果以结构化数据返回，由导入器按参数绑定写库，不拼接原始 SQL。
 
+// 生产构建禁止直接 panic 与解包，解析异常一律返回中文错误；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 /// 一条种子数据字面量；与数据库驱动类型解耦，由调用方绑定为查询参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SeedValue {

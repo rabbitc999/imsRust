@@ -3,6 +3,19 @@
 //! 所有对外入口与页面 AI 共用同一个业务身份与智能助手服务；出站消息先落库再投递，
 //! 本层不认识具体 HTTP 路由，由外层装配调用。
 
+// 生产构建禁止直接 panic 与解包，要求转为中文业务错误或兜底值；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 /// 渠道入站排队与出站持久化补投。
 pub mod channel;
 /// 同库双跑灰度响应归一化与比对。

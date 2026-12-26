@@ -327,6 +327,7 @@ impl<'a> Query<'a> {
                 table_alias,
                 dialect.quote(cond.column)
             );
+            // ---- 按操作符分派并绑定查询参数 ----
             let clause = match cond.op {
                 OperatorType::IsNull => Some(format!("{} IS NULL", column_expr)),
                 OperatorType::IsNotNull => Some(format!("{} IS NOT NULL", column_expr)),
@@ -387,6 +388,7 @@ impl<'a> Query<'a> {
                     Some(format!("{} {} {}", column_expr, other.symbol(), placeholder))
                 }
             };
+            // ---- 忽略空集合条件并按 AND 汇总有效片段 ----
             if let Some(clause) = clause {
                 clauses.push(clause);
             }

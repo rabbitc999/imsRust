@@ -5,6 +5,19 @@
 //! 三方言语句骨架集中在 `crates/ims-db/sql/` 目录，由 `sql` 模块在编译期嵌入并渲染；
 //! 会话层按连接方言分派到 PostgreSQL、MySQL 或 SQLite 原生连接池与事务。
 
+// 生产构建禁止直接 panic 与解包，要求转为中文业务错误或兜底值；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 /// PostgreSQL 方言：标识符引用、列类型映射与文本转换。
 pub mod dialect;
 /// SQL 方言管理器：统一封装 PostgreSQL、MySQL 与 SQLite 的语法差异。

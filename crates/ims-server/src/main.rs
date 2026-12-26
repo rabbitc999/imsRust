@@ -1,5 +1,18 @@
 //! 服务启动装配入口：读取运行配置、连接数据库、装配核心服务与智能助手、托管页面。
 
+// 生产构建禁止直接 panic 与解包，要求转为中文业务错误或兜底值；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 use ims_server::logging;
 use ims_server::routes;
 use ims_server::state::AppState;

@@ -3,6 +3,19 @@
 //! 命令只产出可读的 Rust 源码，不修改 `models/mod.rs`、`hooks/mod.rs` 等注册表，
 //! 也不在运行期解释模型配置（见 doc/02-开发指南.md）。
 
+// 生产构建禁止直接 panic 与解包，输入异常一律返回中文错误；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 use std::path::PathBuf;
 
 use anyhow::Result;

@@ -55,6 +55,7 @@ pub struct PortalFileService {
     dissertation: Arc<DissertationService>,
 }
 
+/// 用户侧分类文件服务的实现：按入口隔离上传与下载权限，附件归属条件在服务端强制注入。
 impl PortalFileService {
     /// 构造用户侧文件服务。
     pub fn new(

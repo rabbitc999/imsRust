@@ -149,7 +149,7 @@ pub fn parse_attr_items(body: &str) -> Result<Vec<AttrItem>> {
     let mut items = Vec::new();
 
     loop {
-        // ---- 空白与分隔符 ----
+        // ---- 跳过空白与分隔符并解析属性名 ----
         while i < len && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
             i += 1;
         }
@@ -165,6 +165,7 @@ pub fn parse_attr_items(body: &str) -> Result<Vec<AttrItem>> {
         }
         let key = body[start..i].to_string();
 
+        // ---- 解析等号后的字符串字面量或裸标识符 ----
         while i < len && bytes[i].is_ascii_whitespace() {
             i += 1;
         }
@@ -203,7 +204,10 @@ pub fn parse_attr_items(body: &str) -> Result<Vec<AttrItem>> {
                     } else {
                         // 非 ASCII 字符按 UTF-8 原样切分，用字符边界推进。
                         let rest = &body[i..];
-                        let c = rest.chars().next().unwrap();
+                        let c = rest
+                            .chars()
+                            .next()
+                            .ok_or_else(|| anyhow!("选项 `{}` 的字符串存在非法字符边界", key))?;
                         out.push(c);
                         i += c.len_utf8();
                     }
@@ -230,6 +234,7 @@ pub fn parse_attr_items(body: &str) -> Result<Vec<AttrItem>> {
         } else {
             (None, false)
         };
+        // ---- 记录属性项并校验逗号分隔 ----
         items.push(AttrItem { key, value, quoted });
 
         while i < len && bytes[i].is_ascii_whitespace() {
@@ -364,7 +369,7 @@ pub fn parse_model_attrs(body: &str) -> Result<ModelAttrs> {
                 "view_key" => &mut out.view_key,
                 "edit_key" => &mut out.edit_key,
                 "delete_key" => &mut out.delete_key,
-                _ => unreachable!(),
+                _ => bail!("未知的模型选项 `{}`", item.key),
             };
             *slot = Some(val);
         } else if MODEL_PERM_OPTS.contains(&item.key.as_str()) {
@@ -374,7 +379,7 @@ pub fn parse_model_attrs(body: &str) -> Result<ModelAttrs> {
                 "look" => out.look = Some(perm),
                 "edit" => out.edit = Some(perm),
                 "delete" => out.delete = Some(perm),
-                _ => unreachable!(),
+                _ => bail!("未知的模型权限选项 `{}`", item.key),
             }
         } else {
             bail!("未知的模型选项 `{}`", item.key);
@@ -383,7 +388,6 @@ pub fn parse_model_attrs(body: &str) -> Result<ModelAttrs> {
     Ok(out)
 }
 
-/// 严格解析 `#[field]` 属性体；重复选项、未知选项、非法取值均报错。
 /// 严格解析 `#[field]` 属性体；重复选项、未知选项、非法取值均报错。
 pub fn parse_field_attrs(body: &str) -> Result<FieldAttrs> {
     let mut out = FieldAttrs::default();
@@ -402,7 +406,7 @@ pub fn parse_field_attrs(body: &str) -> Result<FieldAttrs> {
                 "fixed" => out.fixed = true,
                 "not_null" => out.not_null = true,
                 "use_related_fk" => out.use_related_fk = true,
-                _ => unreachable!(),
+                _ => bail!("未知的字段开关 `{}`", item.key),
             }
             continue;
         }
@@ -417,7 +421,7 @@ pub fn parse_field_attrs(body: &str) -> Result<FieldAttrs> {
                 "length_msg" => &mut out.length_msg,
                 "pattern" => &mut out.pattern,
                 "pattern_msg" => &mut out.pattern_msg,
-                _ => unreachable!(),
+                _ => bail!("未知的字段字符串选项 `{}`", item.key),
             };
             *slot = Some(val.clone());
             // 宏中 not_null_msg 隐含 not_null = true。
@@ -441,7 +445,7 @@ pub fn parse_field_attrs(body: &str) -> Result<FieldAttrs> {
                 "order" => out.order = Some(n),
                 "min" => out.min = n,
                 "max" => out.max = n,
-                _ => unreachable!(),
+                _ => bail!("未知的字段整数选项 `{}`", item.key),
             }
         } else if FIELD_BOOL_OPTS.contains(&item.key.as_str()) {
             check_quoted(item.quoted, false, &item.key, &val)?;
@@ -460,7 +464,7 @@ pub fn parse_field_attrs(body: &str) -> Result<FieldAttrs> {
                 "by_model" => out.by_model = Some(upper_camel_required(&val, "by_model")?),
                 "by_enum" => out.by_enum = Some(upper_camel_required(&val, "by_enum")?),
                 "function" => out.function = Some(check_enum(&val, FUNCTIONS, "function")?),
-                _ => unreachable!(),
+                _ => bail!("未知的字段标识符选项 `{}`", item.key),
             }
         } else {
             bail!("未知的字段选项 `{}`", item.key);
@@ -556,11 +560,18 @@ pub fn parse_model_source(source: &str) -> Result<ParsedModel> {
     let struct_cap = struct_re
         .captures(source)
         .ok_or_else(|| anyhow!("模型源码缺少 `pub struct <Name> {{` 声明"))?;
-    let struct_name = struct_cap.get(1).unwrap().as_str().to_string();
+    let struct_name = struct_cap
+        .get(1)
+        .ok_or_else(|| anyhow!("模型结构体名匹配失败"))?
+        .as_str()
+        .to_string();
 
     // ---- 结构体主体扫描 ----
     // 只扫描 struct 的大括号内部，避免把 hook 或注释里的文本误判为字段。
-    let body_start = struct_cap.get(0).unwrap().end();
+    let body_start = struct_cap
+        .get(0)
+        .ok_or_else(|| anyhow!("模型结构体声明匹配失败"))?
+        .end();
     let rest = &source[body_start..];
     let mut depth = 1usize;
     let mut body_end = None;
@@ -598,8 +609,17 @@ pub fn parse_model_source(source: &str) -> Result<ParsedModel> {
             continue;
         }
         if let Some(cap) = field_re.captures(line) {
-            let rust_name = cap.get(1).unwrap().as_str().to_string();
-            let rust_type = cap.get(2).unwrap().as_str().trim().to_string();
+            let rust_name = cap
+                .get(1)
+                .ok_or_else(|| anyhow!("字段名匹配失败：`{}`", line))?
+                .as_str()
+                .to_string();
+            let rust_type = cap
+                .get(2)
+                .ok_or_else(|| anyhow!("字段类型匹配失败：`{}`", line))?
+                .as_str()
+                .trim()
+                .to_string();
             let field_attrs = match pending.take() {
                 Some(b) => parse_field_attrs(&b)?,
                 None => FieldAttrs::default(),

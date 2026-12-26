@@ -31,6 +31,7 @@ pub struct ExportParams {
     pub keyword: Option<String>,
 }
 
+/// 成绩导出查询参数的规范化实现，空筛选值不写入服务层参数映射。
 impl ExportParams {
     /// 转换为服务层使用的筛选参数映射，忽略空值。
     pub(crate) fn filters(&self) -> BTreeMap<String, String> {

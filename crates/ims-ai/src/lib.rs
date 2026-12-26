@@ -4,6 +4,19 @@
 //! 工具执行前重新加载账号并校验档位与业务权限。配置或操作手册变化会递增版本号，
 //! 作废旧会话并回收外部进程，下一轮对话自动重建，无需重启服务。
 
+// 生产构建禁止直接 panic 与解包，要求转为中文业务错误或兜底值；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 /// 供应商协议客户端与流式解析。
 pub mod client;
 /// 模型、密钥范围与外部服务配置读写。

@@ -4,6 +4,19 @@
 //! 与环境 `IMS_LOCALE` 切换；新增语言只需在目录中增加 `{locale}.toml`。
 //! 目录文件缺失或个别键缺失时回退到内置默认目录，不中断服务运行。
 
+// 生产构建禁止直接 panic 与解包，要求转为中文业务错误或兜底值；测试代码保留断言式写法。
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo,
+        clippy::unimplemented
+    )
+)]
+
 use std::collections::BTreeMap;
 use std::path::Path;
 use thiserror::Error;

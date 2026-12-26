@@ -48,6 +48,7 @@ pub struct ScoreRow {
     pub grade: String,
 }
 
+/// 成绩导出行的列取值适配，列下标与 `HEADERS` 顺序一一对应，越界返回空串。
 impl ScoreRow {
     /// 按列下标返回用于导出的文本值。
     pub fn cell(&self, col: usize) -> &str {
@@ -75,6 +76,7 @@ pub struct ScoreExportService {
     dissertation: Arc<DissertationService>,
 }
 
+/// 教师端成绩导出服务实现：先校验教师身份与所带论文范围，再按参数筛选并生成文件。
 impl ScoreExportService {
     /// 构造成绩导出服务。
     pub fn new(db: Db, registry: &'static ModelRegistry, dissertation: Arc<DissertationService>) -> Self {
@@ -118,6 +120,7 @@ impl ScoreExportService {
         let cohort_filter = params.get("cohort").map(|v| v.trim()).filter(|v| !v.is_empty());
         let dept_filter = params.get("departmentId").map(|v| v.trim()).filter(|v| !v.is_empty());
         let keyword = params.get("keyword").map(|v| v.trim().to_ascii_lowercase()).filter(|v| !v.is_empty());
+        // ---- 按教师可见论文与筛选条件汇总成绩行 ----
         let mut rows = Vec::new();
         for paper in &papers {
             let paper_id = text_of(paper, "id");
@@ -167,6 +170,7 @@ impl ScoreExportService {
                 grade: score.map(|r| text_of(r, "grade")).unwrap_or("").to_string(),
             });
         }
+        // ---- 按届别降序、学号升序输出稳定顺序 ----
         rows.sort_by(|a, b| b.cohort.cmp(&a.cohort).then_with(|| a.student_no.cmp(&b.student_no)));
         Ok(rows)
     }
